@@ -1,5 +1,11 @@
 # Local development stack: Postgres+pgvector, rag-core, gateway.
 # Web runs with `npm run dev` in apps/web (Vite) and points VITE_API_BASE_URL at http://localhost:8080.
+#
+# Secrets:
+# - OPENAI_API_KEY goes ONLY in services/rag-core/.env (gitignored).
+# - INTERNAL_API_TOKEN goes in a root .env (gitignored) so compose can pass the same value to
+#   rag-core and gateway. Generate: python -c "import secrets;print(secrets.token_urlsafe(48))"
+# Ports are bound to 127.0.0.1 so nothing is reachable from your LAN.
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -8,7 +14,7 @@ services:
       POSTGRES_PASSWORD: nitirag
       POSTGRES_DB: nitirag
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -21,9 +27,11 @@ services:
     env_file: ./services/rag-core/.env
     environment:
       DATABASE_URL: postgresql+psycopg://nitirag:nitirag@db:5432/nitirag
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN in the root .env}
+      ENV: development
       PORT: "8000"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -33,9 +41,10 @@ services:
     environment:
       PORT: "8080"
       RAG_CORE_URL: http://rag-core:8000
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?set INTERNAL_API_TOKEN in the root .env}
       CORS_ORIGIN: http://localhost:5173
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     depends_on:
       - rag-core
 

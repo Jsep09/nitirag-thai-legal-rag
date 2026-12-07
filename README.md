@@ -55,6 +55,7 @@ Methodology notes:
 ```bash
 # 1. Backend stack
 cp services/rag-core/.env.example services/rag-core/.env   # add OPENAI_API_KEY here only
+echo "INTERNAL_API_TOKEN=$(python -c 'import secrets;print(secrets.token_urlsafe(48))')" > .env
 docker compose up -d db
 cd services/rag-core && uv sync && uv run python -m rag_core.ingest.run && cd ../..
 docker compose up --build rag-core gateway
@@ -70,9 +71,7 @@ cd apps/web && cp .env.example .env && npm install && npm run dev
 
 ## Security
 
-- `OPENAI_API_KEY` lives only in rag-core's environment. `VITE_*` variables are bundled into public JavaScript, so the web app never holds secrets.
-- The gateway rate-limits per IP; also set a monthly usage limit in the OpenAI dashboard for the public demo.
-- rag-core is not exposed to the internet.
+The OpenAI key exists in exactly one place: rag-core's environment on Railway. The gateway refuses to start if it sees any `OPENAI_*` variable, the web build fails if a key-like string reaches the bundle, rag-core is private and requires an internal token, and gitleaks blocks secrets in CI and pre-commit. Abuse is capped per IP and globally per day. Full threat model and owner checklist: [`SECURITY.md`](SECURITY.md).
 
 ## Data and credits
 

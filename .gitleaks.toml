@@ -1,0 +1,18 @@
+title = "NitiRAG gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Placeholders in example env files"
+paths = [
+  '''(^|/)\.env\.example$''',
+]
+regexes = [
+  '''replace-with-[a-z0-9-]+''',
+  '''sk-REPLACE[A-Za-z0-9_-]*''',
+  # Deliberately fake keys used by tests that assert secrets are scrubbed/never leaked.
+  '''sk-proj-abcdefghijklmnopqrstuvwxyz0123456789''',
+  '''sk-supersecretvalue''',
+  '''sk-LEAKED-upstream-secret''',
+]
