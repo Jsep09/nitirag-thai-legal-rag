@@ -1,7 +1,16 @@
 .venv
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+.git
+.gitignore
 __pycache__
+*.pyc
 .pytest_cache
 .ruff_cache
+.mypy_cache
 tests
+data
 eval/reports

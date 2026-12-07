@@ -11,6 +11,8 @@ from rag_core.config import Settings
 from rag_core.generation.chain import build_chain
 from rag_core.retrieval import Hit
 
+TOKEN = "t" * 48
+AUTH = {"X-Internal-Token": TOKEN}
 HITS = [Hit("กฎหมาย ก", "1077", "ข้อความมาตรา 1077", 0.9), Hit("กฎหมาย ก", "5", "ข้อความ 5", 0.5)]
 LLM_JSON = json.dumps(
     {"answer": "ตอบตามมาตรา 1077 ครับ", "cited_sections": ["1077", "999"], "is_answerable": True},
@@ -26,7 +28,7 @@ class FakeRetriever:
 def fake_runtime():
     llm = GenericFakeChatModel(messages=iter([AIMessage(content=LLM_JSON)] * 5))
     return SimpleNamespace(
-        settings=Settings(openai_chat_model="fake-model"),
+        settings=Settings(openai_chat_model="fake-model", internal_api_token=TOKEN),
         chain=build_chain(llm),
         config=None,
         retriever=lambda mode: FakeRetriever(),
@@ -36,9 +38,11 @@ def fake_runtime():
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setattr(
-        api, "get_settings", lambda: Settings(openai_api_key=None, database_url=None)
+        api,
+        "get_settings",
+        lambda: Settings(openai_api_key=None, database_url=None, internal_api_token=TOKEN),
     )
-    with TestClient(api.app) as c:
+    with TestClient(api.app, headers=AUTH) as c:
         yield c
 
 

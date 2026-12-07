@@ -15,12 +15,27 @@ API shapes: `docs/api-contract.md` (`/health`, `/retrieve`, `/answer`, `/answer/
 ## Run
 ```bash
 uv sync                       # add --extra rerank / --group observability / --group eval as needed
-cp .env.example .env          # fill in OPENAI_API_KEY and DATABASE_URL
+cp .env.example .env          # fill in OPENAI_API_KEY, INTERNAL_API_TOKEN and DATABASE_URL
 uv run python -m rag_core.ingest.run            # load -> embed -> upsert + data/corpus.jsonl
 uv run python -m rag_core.ingest.run --no-embed # corpus cache only
 uv run uvicorn rag_core.api:app --port 8000
 ```
 Postgres needs the `vector` extension (`CREATE EXTENSION IF NOT EXISTS vector;`).
+
+## Security
+- **Service auth**: every endpoint except `GET /health` requires header `X-Internal-Token` equal to
+  `INTERNAL_API_TOKEN` (constant-time compare). Missing/wrong -> `401 {"detail":"unauthorized"}`; token not
+  configured -> `503` (fail closed). Only the gateway holds the token; the browser never sees it or rag-core.
+  Generate: `python -c "import secrets;print(secrets.token_urlsafe(48))"` (min 32 chars).
+- **Secrets**: `OPENAI_API_KEY`, `INTERNAL_API_TOKEN`, `DATABASE_URL`, `LANGFUSE_SECRET_KEY` are `SecretStr`
+  (never in repr/logs); the key is only unwrapped where the OpenAI client is built and is never in a prompt.
+  Logs pass through a scrubber (sk- keys, Authorization/X-Internal-Token, configured secrets).
+- **Errors**: unhandled errors return `{"detail":"internal error"}`; SSE `error` events carry a generic message.
+- **Docs**: `/docs`, `/redoc`, `/openapi.json` are off unless `ENV=development`.
+- **Cost guard**: `OPENAI_MAX_TOKENS` (800), `OPENAI_TIMEOUT_S` (30), 2 retries, `MAX_QUESTION_CHARS` (1000),
+  context capped at `MAX_CONTEXT_CHARS` (12000), at most `MAX_CONCURRENT_LLM_CALLS` (4) concurrent LLM calls
+  per process, else `429`. Also set a hard monthly budget on the OpenAI project; rotate the key if exposed.
+- Docker image excludes `.env*`, `data/`, tests; runs as non-root.
 
 ## Evaluate
 ```bash

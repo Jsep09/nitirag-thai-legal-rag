@@ -6,7 +6,9 @@ Single source of truth for request/response shapes. Any change here must be refl
 
 Base URL: `RAG_CORE_URL` (e.g. `http://rag-core.railway.internal:8000`)
 
-### `GET /health`
+**Auth:** every endpoint except `GET /health` requires header `X-Internal-Token: <INTERNAL_API_TOKEN>` (gateway-only secret, min 32 chars). Missing/wrong → `401 {"detail":"unauthorized"}`; token not configured on rag-core → `503` (fail closed). Other errors: `429 {"detail":"too many concurrent requests"}` when LLM concurrency is saturated; unhandled → `500 {"detail":"internal error"}`. SSE `error` messages are generic. `/docs`, `/redoc`, `/openapi.json` are disabled in production.
+
+### `GET /health` (public, no auth)
 `200 {"status": "ok", "version": "0.1.0", "retriever_ready": bool}`
 
 ### `POST /retrieve`

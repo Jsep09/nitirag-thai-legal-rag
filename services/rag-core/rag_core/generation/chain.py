@@ -34,14 +34,39 @@ class GuardedAnswer:
 def build_llm(settings: Settings) -> BaseChatModel:
     from langchain_openai import ChatOpenAI
 
+    if settings.openai_api_key is None:
+        raise RuntimeError("OPENAI_API_KEY is not set")
+    # The single place the chat client (and its key) is constructed.
     return ChatOpenAI(
-        model=settings.openai_chat_model, temperature=0, api_key=settings.openai_api_key
+        model=settings.openai_chat_model,
+        temperature=0,
+        api_key=settings.openai_api_key.get_secret_value(),
+        max_tokens=settings.openai_max_tokens,
+        timeout=settings.openai_timeout_s,
+        max_retries=2,
     )
 
 
 def build_chain(llm: BaseChatModel) -> Runnable[dict[str, str], Any]:
     """prompt | llm(json_object) | JsonOutputParser. astream() yields growing partial dicts."""
     return PROMPT | llm.bind(response_format={"type": "json_object"}) | JsonOutputParser()
+
+
+def cap_hits(hits: list[Hit], max_chars: int = 12000) -> list[Hit]:
+    """Keep leading hits while total text stays within max_chars (cost guard).
+
+    The first hit is always kept (truncated if needed); only capped hits are citable.
+    """
+    kept: list[Hit] = []
+    total = 0
+    for h in hits:
+        if total + len(h.text) > max_chars:
+            if not kept:
+                kept.append(Hit(h.law, h.section, h.text[:max_chars], h.score))
+            break
+        kept.append(h)
+        total += len(h.text)
+    return kept
 
 
 def format_context(hits: list[Hit]) -> str:
@@ -55,16 +80,26 @@ def finalize(raw: dict[str, Any], hits: list[Hit]) -> GuardedAnswer:
 
 
 def generate(
-    chain: Runnable[dict[str, str], Any], question: str, hits: list[Hit], config: Any = None
+    chain: Runnable[dict[str, str], Any],
+    question: str,
+    hits: list[Hit],
+    config: Any = None,
+    max_context_chars: int = 12000,
 ) -> GuardedAnswer:
+    hits = cap_hits(hits, max_context_chars)
     raw = chain.invoke({"question": question, "context": format_context(hits)}, config=config)
     return finalize(raw, hits)
 
 
 async def stream_generate(
-    chain: Runnable[dict[str, str], Any], question: str, hits: list[Hit], config: Any = None
+    chain: Runnable[dict[str, str], Any],
+    question: str,
+    hits: list[Hit],
+    config: Any = None,
+    max_context_chars: int = 12000,
 ) -> AsyncIterator[str | GuardedAnswer]:
     """Yield answer-text deltas (str), then a final GuardedAnswer."""
+    hits = cap_hits(hits, max_context_chars)
     sent = ""
     last: dict[str, Any] = {}
     inputs = {"question": question, "context": format_context(hits)}

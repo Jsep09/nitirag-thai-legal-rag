@@ -15,7 +15,7 @@ from rag_core.config import Settings
 def _engine(settings: Settings) -> PGEngine:
     if not settings.database_url:
         raise RuntimeError("DATABASE_URL is not set")
-    return PGEngine.from_connection_string(url=settings.database_url)
+    return PGEngine.from_connection_string(url=settings.database_url.get_secret_value())
 
 
 def get_embeddings(settings: Settings) -> OpenAIEmbeddings:
