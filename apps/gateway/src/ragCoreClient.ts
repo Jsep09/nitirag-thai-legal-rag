@@ -27,6 +27,8 @@ export interface RagCoreClient {
 
 export interface RagCoreClientOptions {
   baseUrl: string;
+  /** Sent as X-Internal-Token on answer/stream calls. */
+  internalToken: string;
   timeoutMs: number;
   healthTimeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -57,7 +59,7 @@ export function createRagCoreClient(opts: RagCoreClientOptions): RagCoreClient {
       try {
         res = await doFetch(`${opts.baseUrl}/answer`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", "x-internal-token": opts.internalToken },
           body: JSON.stringify({ question }),
           signal: withTimeout(opts.timeoutMs, signal),
         });
@@ -82,7 +84,11 @@ export function createRagCoreClient(opts: RagCoreClientOptions): RagCoreClient {
       try {
         res = await doFetch(`${opts.baseUrl}/answer/stream`, {
           method: "POST",
-          headers: { "content-type": "application/json", accept: "text/event-stream" },
+          headers: {
+            "content-type": "application/json",
+            accept: "text/event-stream",
+            "x-internal-token": opts.internalToken,
+          },
           body: JSON.stringify({ question }),
           signal: withTimeout(opts.timeoutMs, signal),
         });

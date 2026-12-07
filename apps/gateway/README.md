@@ -9,7 +9,7 @@ Public Express 5 / TypeScript API in front of the internal `rag-core` service. S
 - Errors: `{error, requestId}` (400 / 429 / 502)
 
 ## Configuration
-See `.env.example`. `RAG_CORE_URL` is required; `CORS_ORIGIN` is a comma-separated origin list.
+See `.env.example`. `RAG_CORE_URL` and `INTERNAL_API_TOKEN` (>= 32 chars) are required; `CORS_ORIGIN` is a comma-separated origin list.
 
 ## Run
     npm install
@@ -22,9 +22,18 @@ See `.env.example`. `RAG_CORE_URL` is required; `CORS_ORIGIN` is a comma-separat
     npm run lint
     npm run build && npm start
 
+## Security
+- **The OpenAI key lives only in rag-core.** The gateway never sees it and refuses to start (exit 1) if any `OPENAI_*` environment variable is present, to catch keys pasted into the wrong service.
+- Every call to rag-core carries `X-Internal-Token` (`INTERNAL_API_TOKEN`); rag-core rejects calls without it. The token is redacted from logs (`x-internal-token`, `authorization`, `cookie`).
+- Upstream error bodies are never returned to clients; failures map to generic messages (`Upstream service failed`).
+- Cost controls: per-IP rate limit (`RATE_LIMIT_PER_MIN`), per-IP daily cap (`DAILY_LIMIT_PER_IP`, default 50), global daily cap (`GLOBAL_DAILY_LIMIT`, default 1000), max concurrent streams per IP (`MAX_CONCURRENT_STREAMS_PER_IP`, default 2), 16kb body limit, 1000-char questions. Exceeding a cap returns `429 {error, requestId}`. Daily caps reset at 00:00 UTC.
+- These limits are in memory: they reset on redeploy/restart and are not shared across instances. TODO: Redis-backed store before scaling to multiple instances.
+- Helmet defaults, `x-powered-by` disabled, `trust proxy` = 1. CORS is a strict `CORS_ORIGIN` allowlist: requests with an unknown `Origin` get 403, and an empty allowlist rejects all browser origins (never `*`).
+- Secret scanning: gitleaks in CI and an optional pre-commit hook (see repo root).
+
 ## Deploy on Railway
 1. Create a service from this folder (root directory `apps/gateway`); Railway uses the `Dockerfile`.
-2. Set variables: `RAG_CORE_URL`, `CORS_ORIGIN` (the web origin), optionally `RATE_LIMIT_PER_MIN`, `REQUEST_TIMEOUT_MS`. Railway injects `PORT`.
+2. Set variables: `RAG_CORE_URL`, `CORS_ORIGIN` (the web origin), `INTERNAL_API_TOKEN` (same value as on rag-core), optionally `RATE_LIMIT_PER_MIN`, `DAILY_LIMIT_PER_IP`, `GLOBAL_DAILY_LIMIT`, `MAX_CONCURRENT_STREAMS_PER_IP`, `REQUEST_TIMEOUT_MS`. Railway injects `PORT`.
 3. `RAG_CORE_URL` should use Railway private networking, e.g. `http://rag-core.railway.internal:8000`, so rag-core is never exposed publicly.
 4. Set the healthcheck path to `/health`.
 

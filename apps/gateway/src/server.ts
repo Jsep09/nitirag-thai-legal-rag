@@ -1,11 +1,24 @@
 import { pino } from "pino";
 import { createApp } from "./app.js";
-import { loadConfig } from "./config.js";
+import { loadConfig, type Config } from "./config.js";
 import { createRagCoreClient } from "./ragCoreClient.js";
 
-const config = loadConfig();
-const logger = pino({ level: config.logLevel, redact: ["req.headers.authorization"] });
-const ragCore = createRagCoreClient({ baseUrl: config.ragCoreUrl, timeoutMs: config.requestTimeoutMs });
+let config: Config;
+try {
+  config = loadConfig();
+} catch (err) {
+  console.error(`FATAL: ${err instanceof Error ? err.message : "invalid configuration"}`);
+  process.exit(1);
+}
+const logger = pino({
+  level: config.logLevel,
+  redact: ['req.headers["x-internal-token"]', "req.headers.authorization", "req.headers.cookie"],
+});
+const ragCore = createRagCoreClient({
+  baseUrl: config.ragCoreUrl,
+  internalToken: config.internalApiToken,
+  timeoutMs: config.requestTimeoutMs,
+});
 const app = createApp({ config, ragCore, logger });
 
 const server = app.listen(config.port, () => logger.info({ port: config.port }, "gateway listening"));

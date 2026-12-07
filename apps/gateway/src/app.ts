@@ -7,6 +7,7 @@ import { pino, type Logger } from "pino";
 import { pinoHttp } from "pino-http";
 import { z } from "zod";
 import type { Config } from "./config.js";
+import { createLimits } from "./limits.js";
 import { UpstreamError, type RagCoreClient } from "./ragCoreClient.js";
 
 export interface AppDeps {
@@ -35,7 +36,17 @@ export function createApp({ config, ragCore, logger }: AppDeps) {
   app.set("trust proxy", 1); // behind Railway's proxy
 
   app.use(helmet());
-  app.use(cors({ origin: config.corsOrigins.length ? config.corsOrigins : false }));
+  // Strict CORS allowlist: browser requests from any other Origin are rejected outright.
+  // Requests without an Origin header (curl, health checks) are not browser cross-origin calls.
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin !== undefined && !config.corsOrigins.includes(origin)) {
+      res.status(403).json({ error: "Origin not allowed", requestId: reqId(req) });
+      return;
+    }
+    next();
+  });
+  app.use(cors({ origin: config.corsOrigins }));
   app.use(
     pinoHttp({
       logger: log,
@@ -45,7 +56,12 @@ export function createApp({ config, ragCore, logger }: AppDeps) {
         res.setHeader("x-request-id", id);
         return id;
       },
-      redact: ["req.headers.authorization", 'req.headers["x-api-key"]', "req.headers.cookie"],
+      redact: [
+        'req.headers["x-internal-token"]',
+        "req.headers.authorization",
+        'req.headers["x-api-key"]',
+        "req.headers.cookie",
+      ],
     }),
   );
   app.use(express.json({ limit: "16kb" }));
@@ -68,6 +84,27 @@ export function createApp({ config, ragCore, logger }: AppDeps) {
     }),
   );
 
+  const limits = createLimits({
+    dailyPerIp: config.dailyLimitPerIp,
+    globalDaily: config.globalDailyLimit,
+    maxStreamsPerIp: config.maxConcurrentStreamsPerIp,
+  });
+
+  /** Validates the body, then charges the daily caps. Throws HttpError(429) when exceeded. */
+  const admit = (req: Request): string => {
+    const question = parseBody(req);
+    const denied = limits.admit(req.ip ?? "unknown");
+    if (denied) {
+      throw new HttpError(
+        429,
+        denied === "global"
+          ? "The public demo has reached its daily limit. Please try again tomorrow."
+          : "Daily request limit reached for your address. Please try again tomorrow.",
+      );
+    }
+    return question;
+  };
+
   const parseBody = (req: Request): string => {
     const r = chatBody.safeParse(req.body);
     if (!r.success) {
@@ -77,7 +114,7 @@ export function createApp({ config, ragCore, logger }: AppDeps) {
   };
 
   app.post("/api/chat", async (req, res) => {
-    const question = parseBody(req);
+    const question = admit(req);
     const ac = new AbortController();
     res.on("close", () => {
       if (!res.writableFinished) ac.abort();
@@ -92,9 +129,14 @@ export function createApp({ config, ragCore, logger }: AppDeps) {
   };
 
   app.post("/api/chat/stream", async (req, res) => {
-    const question = parseBody(req);
+    const question = admit(req);
+    const release = limits.openStream(req.ip ?? "unknown");
+    if (!release) {
+      throw new HttpError(429, "Too many concurrent streams, please wait for one to finish.");
+    }
     const ac = new AbortController();
     res.on("close", () => {
+      release();
       if (!res.writableFinished) ac.abort();
     });
 
