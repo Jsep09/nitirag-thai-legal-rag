@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "postbuild": "node scripts/check-bundle.mjs",
     "preview": "vite preview",
     "test": "vitest",
     "typecheck": "tsc -b --noEmit"
