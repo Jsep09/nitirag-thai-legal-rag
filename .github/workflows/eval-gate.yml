@@ -43,7 +43,7 @@ jobs:
         run: uv run python -m eval.run_retrieval_eval --mode hybrid --limit ${{ inputs.limit || '100' }}
       - if: steps.guard.outputs.skip != 'true'
         run: uv run python -m eval.check_thresholds
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.guard.outputs.skip != 'true' && always()
         with:
           name: eval-reports
