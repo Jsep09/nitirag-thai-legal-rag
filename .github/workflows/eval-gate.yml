@@ -31,7 +31,7 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "::notice::Eval gate skipped: OPENAI_API_KEY / DATABASE_URL secrets not set"
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.guard.outputs.skip != 'true'
       - uses: astral-sh/setup-uv@v6
         if: steps.guard.outputs.skip != 'true'
