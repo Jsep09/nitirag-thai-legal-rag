@@ -33,7 +33,7 @@ jobs:
           fi
       - uses: actions/checkout@v4
         if: steps.guard.outputs.skip != 'true'
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
         if: steps.guard.outputs.skip != 'true'
         with:
           python-version: "3.11"
