@@ -1,0 +1,50 @@
+# Retrieval quality gate: runs a small NitiBench retrieval eval and fails the PR
+# if metrics fall below services/rag-core/eval/thresholds.json.
+# Needs repository secrets OPENAI_API_KEY (for query embeddings) and DATABASE_URL
+# (an index already ingested). Skips cleanly when the secrets are absent.
+name: Eval gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Number of NitiBench questions"
+        default: "100"
+  pull_request:
+    paths:
+      - "services/rag-core/**"
+
+jobs:
+  retrieval-eval:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/rag-core
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - name: Skip when secrets are missing
+        id: guard
+        run: |
+          if [ -z "$OPENAI_API_KEY" ] || [ -z "$DATABASE_URL" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Eval gate skipped: OPENAI_API_KEY / DATABASE_URL secrets not set"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.guard.outputs.skip != 'true'
+      - uses: astral-sh/setup-uv@v6
+        if: steps.guard.outputs.skip != 'true'
+        with:
+          python-version: "3.11"
+      - if: steps.guard.outputs.skip != 'true'
+        run: uv sync --frozen
+      - if: steps.guard.outputs.skip != 'true'
+        run: uv run python -m eval.run_retrieval_eval --mode hybrid --limit ${{ inputs.limit || '100' }}
+      - if: steps.guard.outputs.skip != 'true'
+        run: uv run python -m eval.check_thresholds
+      - uses: actions/upload-artifact@v4
+        if: steps.guard.outputs.skip != 'true' && always()
+        with:
+          name: eval-reports
+          path: services/rag-core/eval/reports/
