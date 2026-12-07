@@ -1,0 +1,171 @@
+import { randomUUID } from "node:crypto";
+import cors from "cors";
+import express, { type ErrorRequestHandler, type Request, type Response } from "express";
+import { rateLimit } from "express-rate-limit";
+import helmet from "helmet";
+import { pino, type Logger } from "pino";
+import { pinoHttp } from "pino-http";
+import { z } from "zod";
+import type { Config } from "./config.js";
+import { UpstreamError, type RagCoreClient } from "./ragCoreClient.js";
+
+export interface AppDeps {
+  config: Config;
+  ragCore: RagCoreClient;
+  logger?: Logger;
+}
+
+const chatBody = z.object({ question: z.string().trim().min(1).max(1000) });
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const reqId = (req: Request): string => String(req.id);
+
+export function createApp({ config, ragCore, logger }: AppDeps) {
+  const log = logger ?? pino({ level: config.logLevel });
+  const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1); // behind Railway's proxy
+
+  app.use(helmet());
+  app.use(cors({ origin: config.corsOrigins.length ? config.corsOrigins : false }));
+  app.use(
+    pinoHttp({
+      logger: log,
+      genReqId: (req, res) => {
+        const h = req.headers["x-request-id"];
+        const id = (Array.isArray(h) ? h[0] : h) || randomUUID();
+        res.setHeader("x-request-id", id);
+        return id;
+      },
+      redact: ["req.headers.authorization", 'req.headers["x-api-key"]', "req.headers.cookie"],
+    }),
+  );
+  app.use(express.json({ limit: "16kb" }));
+
+  app.get("/health", async (_req, res) => {
+    const ok = await ragCore.health();
+    res.json({ status: "ok", ragCore: ok ? "ok" : "down" });
+  });
+
+  app.use(
+    "/api",
+    rateLimit({
+      windowMs: 60_000,
+      limit: config.rateLimitPerMin,
+      standardHeaders: "draft-7",
+      legacyHeaders: false,
+      handler: (req, res) => {
+        res.status(429).json({ error: "Too many requests, please try again later.", requestId: reqId(req) });
+      },
+    }),
+  );
+
+  const parseBody = (req: Request): string => {
+    const r = chatBody.safeParse(req.body);
+    if (!r.success) {
+      throw new HttpError(400, r.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
+    }
+    return r.data.question;
+  };
+
+  app.post("/api/chat", async (req, res) => {
+    const question = parseBody(req);
+    const ac = new AbortController();
+    res.on("close", () => {
+      if (!res.writableFinished) ac.abort();
+    });
+    const result = await ragCore.answer(question, ac.signal);
+    // TODO(prisma): persist chat history
+    res.json(result);
+  });
+
+  const sse = (res: Response, event: string, data: unknown) => {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  app.post("/api/chat/stream", async (req, res) => {
+    const question = parseBody(req);
+    const ac = new AbortController();
+    res.on("close", () => {
+      if (!res.writableFinished) ac.abort();
+    });
+
+    let upstream: ReadableStream<Uint8Array>;
+    try {
+      upstream = await ragCore.answerStream(question, ac.signal);
+    } catch (err) {
+      if (ac.signal.aborted) return;
+      req.log.error({ err }, "stream upstream failed to start");
+      res.status(200).set({
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        "x-accel-buffering": "no",
+      });
+      sse(res, "error", { message: "Upstream service failed" });
+      res.end();
+      return;
+    }
+
+    res.status(200).set({
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      connection: "keep-alive",
+      "x-accel-buffering": "no",
+    });
+    res.flushHeaders();
+
+    const reader = upstream.getReader();
+    try {
+      // Pass raw SSE bytes through unchanged, flushing each chunk as it arrives.
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        res.write(value);
+      }
+      // TODO(prisma): persist chat history (capture the final `result` event)
+    } catch (err) {
+      if (!ac.signal.aborted) {
+        req.log.error({ err }, "stream interrupted");
+        sse(res, "error", { message: "Upstream stream interrupted" });
+      }
+    } finally {
+      reader.cancel().catch(() => undefined);
+      res.end();
+    }
+  });
+
+  app.use((req, _res, next) => next(new HttpError(404, `Not found: ${req.method} ${req.path}`)));
+
+  const onError: ErrorRequestHandler = (err: unknown, req, res, next) => {
+    if (res.headersSent) return next(err);
+    let status = 500;
+    let message = "Internal server error";
+    if (err instanceof HttpError) {
+      status = err.status;
+      message = err.message;
+    } else if (err instanceof UpstreamError) {
+      status = 502;
+      message = "Upstream service failed";
+    } else if (typeof err === "object" && err !== null && "status" in err && typeof err.status === "number") {
+      // body-parser errors (malformed JSON, payload too large)
+      const s = err.status;
+      if (s >= 400 && s < 500) {
+        status = s;
+        message = s === 413 ? "Request body too large" : "Invalid request";
+      }
+    }
+    if (status >= 500) req.log.error({ err }, "request failed");
+    res.status(status).json({ error: message, requestId: reqId(req) });
+  };
+  app.use(onError);
+
+  return app;
+}
