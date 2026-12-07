@@ -1,0 +1,43 @@
+# Local development stack: Postgres+pgvector, rag-core, gateway.
+# Web runs with `npm run dev` in apps/web (Vite) and points VITE_API_BASE_URL at http://localhost:8080.
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: nitirag
+      POSTGRES_PASSWORD: nitirag
+      POSTGRES_DB: nitirag
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nitirag"]
+      interval: 5s
+      retries: 10
+
+  rag-core:
+    build: ./services/rag-core
+    env_file: ./services/rag-core/.env
+    environment:
+      DATABASE_URL: postgresql+psycopg://nitirag:nitirag@db:5432/nitirag
+      PORT: "8000"
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  gateway:
+    build: ./apps/gateway
+    environment:
+      PORT: "8080"
+      RAG_CORE_URL: http://rag-core:8000
+      CORS_ORIGIN: http://localhost:5173
+    ports:
+      - "8080:8080"
+    depends_on:
+      - rag-core
+
+volumes:
+  pgdata:
