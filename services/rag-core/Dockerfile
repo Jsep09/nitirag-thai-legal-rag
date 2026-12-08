@@ -14,7 +14,11 @@ RUN uv sync --frozen --no-dev \
     && mkdir -p /app/data && chown -R app /app/data
 USER app
 
+# The app user has no home directory; point every library cache at the writable data dir
+# (Hugging Face datasets/models, PyThaiNLP dictionaries).
+ENV HOME=/app/data HF_HOME=/app/data/hf PYTHAINLP_DATA_DIR=/app/data/pythainlp
 ENV PORT=8000
 EXPOSE 8000
-# The corpus cache (data/corpus.jsonl) must be present: mount a volume or run the ingest CLI.
+# On first boot with an empty vector table the service ingests the corpus itself;
+# afterwards the BM25 corpus is rebuilt from Postgres (see rag_core.api).
 CMD ["sh", "-c", "uvicorn rag_core.api:app --host 0.0.0.0 --port ${PORT}"]

@@ -29,9 +29,21 @@ class ScrubFilter(logging.Filter):
         super().__init__()
         self.secrets = [s for s in secrets if s]
 
+    def _clean(self, value: object) -> object:
+        # Keep numbers as numbers so %d-style formats (uvicorn's access log) still work.
+        if isinstance(value, (int, float)) or value is None:
+            return value
+        return scrub(str(value), self.secrets)
+
     def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = scrub(record.getMessage(), self.secrets)
-        record.args = None
+        # Scrub msg and each arg separately: collapsing them into one string breaks
+        # formatters that read record.args (e.g. uvicorn.logging.AccessFormatter).
+        if isinstance(record.msg, str):
+            record.msg = scrub(record.msg, self.secrets)
+        if isinstance(record.args, tuple):
+            record.args = tuple(self._clean(a) for a in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {k: self._clean(v) for k, v in record.args.items()}
         if record.exc_info and not record.exc_text:
             record.exc_text = logging.Formatter().formatException(record.exc_info)
         if record.exc_text:

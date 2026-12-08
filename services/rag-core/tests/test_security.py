@@ -168,3 +168,25 @@ def test_context_cap():
     capped = cap_hits(hits, 12000)
     assert len(capped) == 2
     assert len(cap_hits([Hit("l", "1", "y" * 50000, 1.0)], 12000)[0].text) == 12000
+
+
+def test_scrubber_keeps_uvicorn_access_log_formattable() -> None:
+    """Regression: collapsing args broke uvicorn's AccessFormatter in production."""
+    import logging
+
+    from uvicorn.logging import AccessFormatter
+
+    from rag_core.security import ScrubFilter
+
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("1.2.3.4:5", "GET", "/health?k=sk-proj-abcdefghijklmnop", "1.1", 200),
+        None,
+    )
+    assert ScrubFilter([]).filter(record)
+    out = AccessFormatter('%(client_addr)s - "%(request_line)s" %(status_code)s').format(record)
+    assert "200" in out and "sk-proj-abcdefghijklmnop" not in out
