@@ -1,6 +1,16 @@
 // Types mirror docs/api-contract.md (snake_case keys kept as-is).
 
-export type Stage = 'retrieving' | 'generating';
+export type Stage = 'condensing' | 'retrieving' | 'generating';
+
+export interface StatusPayload {
+  stage: Stage;
+  standalone_question?: string;
+}
+
+export interface HistoryTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
 
 export interface Citation {
   law: string;
@@ -23,6 +33,7 @@ export interface AnswerResponse {
   dropped_citations: string[];
   latency_ms: number;
   model: string;
+  standalone_question?: string;
 }
 
 export class ApiError extends Error {
@@ -86,11 +97,16 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
   return new ApiError(msg, res.status);
 }
 
-export async function ask(question: string, opts: { signal?: AbortSignal } = {}): Promise<AnswerResponse> {
+const bodyFor = (question: string, history?: HistoryTurn[]) => (history?.length ? { question, history } : { question });
+
+export async function ask(
+  question: string,
+  opts: { signal?: AbortSignal; history?: HistoryTurn[] } = {},
+): Promise<AnswerResponse> {
   const res = await fetch(`${BASE}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify(bodyFor(question, opts.history)),
     signal: opts.signal,
   });
   if (!res.ok) throw await errorFromResponse(res);
@@ -100,7 +116,8 @@ export async function ask(question: string, opts: { signal?: AbortSignal } = {})
 export async function askStream(
   question: string,
   opts: {
-    onStatus?: (stage: Stage) => void;
+    history?: HistoryTurn[];
+    onStatus?: (stage: Stage, payload: StatusPayload) => void;
     onToken?: (delta: string) => void;
     onCandidates?: (items: RetrievedItem[]) => void;
     signal?: AbortSignal;
@@ -109,18 +126,18 @@ export async function askStream(
   const res = await fetch(`${BASE}/api/chat/stream`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify(bodyFor(question, opts.history)),
     signal: opts.signal,
   });
   if (!res.ok) throw await errorFromResponse(res);
-  if (!res.body) return ask(question, { signal: opts.signal }); // no streaming support: fall back
+  if (!res.body) return ask(question, { signal: opts.signal, history: opts.history }); // no streaming support: fall back
 
   let result: AnswerResponse | undefined;
   let failure: ApiError | undefined;
   const parser = createSseParser((e) => {
     try {
       const payload = JSON.parse(e.data);
-      if (e.event === 'status') opts.onStatus?.((payload as { stage: Stage }).stage);
+      if (e.event === 'status') opts.onStatus?.((payload as StatusPayload).stage, payload as StatusPayload);
       else if (e.event === 'token') opts.onToken?.((payload as { delta: string }).delta);
       else if (e.event === 'citations_candidates') opts.onCandidates?.((payload as { results: RetrievedItem[] }).results);
       else if (e.event === 'result') result = payload as AnswerResponse;
