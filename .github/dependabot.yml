@@ -1,14 +1,33 @@
+# One grouped PR per ecosystem per week. Major version bumps are ignored here
+# (they usually need code changes) — security updates still arrive regardless.
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /apps/web
     schedule: { interval: weekly }
+    groups:
+      web-deps: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /apps/gateway
     schedule: { interval: weekly }
+    groups:
+      gateway-deps: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: uv
     directory: /services/rag-core
     schedule: { interval: weekly }
+    groups:
+      rag-core-deps: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"] }
