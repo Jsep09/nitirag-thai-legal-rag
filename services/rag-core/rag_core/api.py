@@ -167,6 +167,25 @@ def _langfuse_callbacks(settings: Settings) -> list[Any]:
         return []
 
 
+def _load_or_ingest_corpus(settings: Settings) -> list[Any]:
+    """BM25 corpus: local JSONL cache -> vector table -> one-time ingest if the table is empty."""
+    from rag_core.retrieval.stores import count_rows, load_corpus_from_db
+
+    corpus_path = Path(settings.corpus_path)
+    if corpus_path.exists():
+        return load_corpus(corpus_path)
+    if count_rows(settings) > 0:
+        docs = load_corpus_from_db(settings)
+        log.info("loaded %d sections from the vector table", len(docs))
+        return docs
+    if not settings.ingest_on_start:
+        raise RuntimeError("vector table is empty; run the ingest CLI or set INGEST_ON_START=true")
+    from rag_core.ingest.run import ingest
+
+    log.info("vector table empty: running one-time ingest")
+    return ingest(settings)
+
+
 def build_runtime(settings: Settings) -> Runtime:
     from rag_core.retrieval.stores import get_vectorstore
 
@@ -174,12 +193,9 @@ def build_runtime(settings: Settings) -> Runtime:
         raise RuntimeError("OPENAI_API_KEY and DATABASE_URL must be set")
     if settings.internal_api_token is None:
         raise RuntimeError("INTERNAL_API_TOKEN must be set")
-    corpus_path = Path(settings.corpus_path)
-    if not corpus_path.exists():
-        raise RuntimeError(f"corpus cache {corpus_path} missing; run the ingest CLI first")
     return Runtime(
         settings,
-        corpus=load_corpus(corpus_path),
+        corpus=_load_or_ingest_corpus(settings),
         vectorstore=get_vectorstore(settings),
         chain=build_chain(build_llm(settings)),
     )
@@ -195,12 +211,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.settings = settings
     app.state.runtime = None
     app.state.llm_slots = asyncio.Semaphore(settings.max_concurrent_llm_calls)
-    try:
-        app.state.runtime = await run_in_threadpool(build_runtime, settings)
-        log.info("retriever runtime ready")
-    except Exception as e:
-        log.warning("retriever runtime not ready: %s", type(e).__name__)
+
+    async def _build() -> None:
+        # Runs in the background so /health answers immediately, even while a
+        # first-boot ingest (download + embed) is in progress.
+        try:
+            app.state.runtime = await run_in_threadpool(build_runtime, settings)
+            log.info("retriever runtime ready")
+        except Exception as e:
+            log.warning("retriever runtime not ready: %s", type(e).__name__)
+
+    task = asyncio.create_task(_build())
     yield
+    if not task.done():
+        task.cancel()
 
 
 def create_app(env: str | None = None) -> FastAPI:

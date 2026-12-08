@@ -37,6 +37,9 @@ class Settings(BaseSettings):
 
     table_name: str = "legal_sections"
     corpus_path: str = "data/corpus.jsonl"
+    # On an empty vector table, download the statute corpus and embed it at startup
+    # (one-time cost: 5,127 sections). Safe to leave on: it is skipped once rows exist.
+    ingest_on_start: bool = True
 
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = None
@@ -47,6 +50,27 @@ class Settings(BaseSettings):
     def _empty_secret_is_none(cls, v: SecretStr | None) -> SecretStr | None:
         # `KEY=` in .env.example yields "" -> treat as unset.
         return None if v is None or not v.get_secret_value().strip() else v
+
+    @field_validator("database_url")
+    @classmethod
+    def _normalize_db_url(cls, v: SecretStr | None) -> SecretStr | None:
+        # Railway/Heroku style URLs (postgres://, postgresql://) -> psycopg3 driver URL.
+        if v is None:
+            return v
+        raw = v.get_secret_value()
+        for prefix in ("postgres://", "postgresql://"):
+            if raw.startswith(prefix):
+                return SecretStr("postgresql+psycopg://" + raw[len(prefix) :])
+        return v
+
+    @property
+    def psycopg_dsn(self) -> str | None:
+        """Plain libpq DSN for direct psycopg connections."""
+        if self.database_url is None:
+            return None
+        return self.database_url.get_secret_value().replace(
+            "postgresql+psycopg://", "postgresql://", 1
+        )
 
     @field_validator("internal_api_token")
     @classmethod
