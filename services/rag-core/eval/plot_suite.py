@@ -17,28 +17,29 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-# Reference categorical palette, slots 1-3 (validated all-pairs in both modes).
+# Reference categorical palette, slots 1-4 (validated on the adjacent pairlist in both modes;
+# bars and lines only - never use 4 slots on a scatter).
 THEMES: dict[str, dict[str, Any]] = {
     "light": {
         "surface": "#ffffff",
         "text": "#191919",
         "muted": "#666666",
         "grid": "#e6e6e6",
-        "series": ["#257de0", "#f47230", "#00b894"],
+        "series": ["#257de0", "#f47230", "#00b894", "#f2a600"],
     },
     "dark": {
         "surface": "#0d1117",  # GitHub dark canvas
         "text": "#efefef",
         "muted": "#9c9c9c",
         "grid": "#30363d",
-        "series": ["#338ced", "#e76624", "#00a888"],
+        "series": ["#338ced", "#e76624", "#00a888", "#d28e05"],
     },
 }
 MODE_LABEL = {
     "dense": "Dense",
     "bm25": "BM25 (PyThaiNLP)",
     "hybrid": "Hybrid (RRF)",
-    "hybrid_rerank": "Hybrid + rerank",
+    "hybrid_rerank": "Hybrid + LLM rerank",
 }
 
 
@@ -193,35 +194,57 @@ def latency_chart(rep: dict, t: dict[str, Any]) -> plt.Figure:
 
 
 def e2e_chart(rep: dict, t: dict[str, Any]) -> plt.Figure:
-    e = rep["e2e"]
     items = [
         ("citation_precision", "Citation precision"),
         ("citation_recall", "Citation recall"),
         ("citation_f1", "Citation F1"),
     ]
-    fig, ax = _fig(t, h=3.2)
-    vals = [e["metrics"][k] for k, _ in items]
-    ax.bar(range(len(items)), vals, width=0.5, color=t["series"][0])
-    for j, v in enumerate(vals):
-        ax.annotate(
-            f"{v:.2f}",
-            (j, v),
-            xytext=(0, 4),
-            textcoords="offset points",
-            ha="center",
-            fontsize=10,
-            color=t["text"],
+    runs = [x for x in (rep.get("e2e_baseline"), rep["e2e"]) if x]
+    slot = {"dense": 0, "bm25": 1, "hybrid": 2, "hybrid_rerank": 3}
+    fig, ax = _fig(t, h=3.4)
+    width = 0.8 / len(runs)
+    for i, e in enumerate(runs):
+        xs = [j + (i - (len(runs) - 1) / 2) * width for j in range(len(items))]
+        vals = [e["metrics"][k] for k, _ in items]
+        ax.bar(
+            xs,
+            vals,
+            width=width - 0.03,
+            color=t["series"][slot.get(e["mode"], 0)],
+            edgecolor=t["surface"],
+            linewidth=2,
+            label=MODE_LABEL.get(e["mode"], e["mode"]),
         )
+        for x, v in zip(xs, vals, strict=True):
+            ax.annotate(
+                f"{v:.2f}",
+                (x, v),
+                xytext=(0, 4),
+                textcoords="offset points",
+                ha="center",
+                fontsize=9,
+                color=t["text"],
+            )
     ax.set_xticks(range(len(items)), [lbl for _, lbl in items])
     ax.set_ylim(0, 1.1)
+    if len(runs) > 1:
+        ax.legend(
+            frameon=False,
+            labelcolor=t["text"],
+            ncol=len(runs),
+            loc="lower left",
+            bbox_to_anchor=(0, 1.0),
+            fontsize=9.5,
+            borderaxespad=0.2,
+        )
+    e = rep["e2e"]
     _title(
         fig,
         t,
         "End-to-end: are the cited sections the right ones?",
-        f"{MODE_LABEL.get(e['mode'], e['mode'])} + {e['model']}, random sample n={e['n']}, "
-        "cited sections vs gold",
+        f"{e['model']}, same random sample n={e['n']}, cited sections vs gold",
     )
-    fig.subplots_adjust(top=0.74, left=0.06, right=0.98, bottom=0.12)
+    fig.subplots_adjust(top=0.7, left=0.06, right=0.98, bottom=0.12)
     return fig
 
 
@@ -237,28 +260,22 @@ def markdown_tables(rep: dict) -> str:
             f"{m['ndcg@10']:.3f} | {r['latency_ms']['p50']:.0f} | {r['latency_ms']['p95']:.0f} |\n"
         )
     out = head + rows
-    e = rep.get("e2e")
-    if e:
-        m = e["metrics"]
+    runs = [x for x in (rep.get("e2e_baseline"), rep.get("e2e")) if x]
+    if runs:
         out += (
-            "\n| End-to-end (n={n}) | Citation P | Citation R | Citation F1 | Answerable | "
-            "Dropped citations | p50 s | p95 s | Cost / query |\n"
+            f"\n| End-to-end (n={runs[-1]['n']}, same sample) | Citation P | Citation R | "
+            "Citation F1 | Answerable | Dropped citations | p50 s | p95 s | Cost / query |\n"
             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
-            "| {mode} + {model} | {p:.3f} | {r:.3f} | {f:.3f} | {a:.0%} | {d:.0%} | "
-            "{l50:.1f} | {l95:.1f} | ${c:.4f} |\n"
-        ).format(
-            n=e["n"],
-            mode=MODE_LABEL.get(e["mode"], e["mode"]),
-            model=e["model"],
-            p=m["citation_precision"],
-            r=m["citation_recall"],
-            f=m["citation_f1"],
-            a=m["answerable_rate"],
-            d=m["dropped_citation_rate"],
-            l50=e["latency_ms"]["p50"] / 1000,
-            l95=e["latency_ms"]["p95"] / 1000,
-            c=e["cost_usd_per_query"],
         )
+        for e in runs:
+            m = e["metrics"]
+            out += (
+                f"| {MODE_LABEL.get(e['mode'], e['mode'])} + {e['model']} | "
+                f"{m['citation_precision']:.3f} | {m['citation_recall']:.3f} | "
+                f"{m['citation_f1']:.3f} | {m['answerable_rate']:.0%} | "
+                f"{m['dropped_citation_rate']:.0%} | {e['latency_ms']['p50'] / 1000:.1f} | "
+                f"{e['latency_ms']['p95'] / 1000:.1f} | ${e['cost_usd_per_query']:.4f} |\n"
+            )
     return out
 
 

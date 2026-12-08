@@ -1,7 +1,37 @@
 {
   "dataset": "VISAI-AI/nitibench (ccl)",
-  "timestamp": "2026-12-08T08:22:05Z",
+  "timestamp": "2026-12-08T09:19:00Z",
   "embedding_model": "text-embedding-3-large",
+  "runs": [
+    {
+      "label": "baseline",
+      "timestamp": "2026-12-08T08:22:05Z",
+      "commit": "2d8a8a5"
+    },
+    {
+      "label": "pre-registered rerank",
+      "timestamp": "2026-12-08T09:19:00Z",
+      "commit": "4649834",
+      "config": {
+        "hybrid_weights": [
+          0.5,
+          0.5
+        ],
+        "candidate_k": 20,
+        "bm25_tokenizer": "newmm_clean",
+        "reranker": "llm"
+      }
+    }
+  ],
+  "production_config": {
+    "hybrid_weights": [
+      0.5,
+      0.5
+    ],
+    "candidate_k": 20,
+    "bm25_tokenizer": "newmm_clean",
+    "reranker": "llm"
+  },
   "retrieval": [
     {
       "mode": "dense",
@@ -83,9 +113,54 @@
         "p50": 487.8,
         "p95": 997.6
       }
+    },
+    {
+      "mode": "hybrid_rerank",
+      "n": 3729,
+      "metrics": {
+        "mrr": 0.7974,
+        "hit@1": 0.7291,
+        "recall@1": 0.7291,
+        "precision@1": 0.7291,
+        "ndcg@1": 0.7291,
+        "hit@3": 0.8603,
+        "recall@3": 0.8603,
+        "precision@3": 0.2868,
+        "ndcg@3": 0.8076,
+        "hit@5": 0.8871,
+        "recall@5": 0.8871,
+        "precision@5": 0.1774,
+        "ndcg@5": 0.8187,
+        "hit@10": 0.9005,
+        "recall@10": 0.9005,
+        "precision@10": 0.0901,
+        "ndcg@10": 0.8231
+      },
+      "latency_ms": {
+        "p50": 1262.4,
+        "p95": 1833.4
+      }
     }
   ],
   "e2e": {
+    "mode": "hybrid_rerank",
+    "n": 100,
+    "metrics": {
+      "citation_precision": 0.6875,
+      "citation_recall": 0.72,
+      "citation_f1": 0.6973,
+      "answerable_rate": 0.89,
+      "dropped_citation_rate": 0.02
+    },
+    "latency_ms": {
+      "p50": 3103.5,
+      "p95": 5202.9
+    },
+    "cost_usd_per_query": 0.000827,
+    "model": "gpt-4o-mini",
+    "answer_k": 5
+  },
+  "e2e_baseline": {
     "mode": "hybrid",
     "n": 100,
     "metrics": {

@@ -1,4 +1,4 @@
-export type Mode = 'dense' | 'bm25' | 'hybrid';
+export type Mode = 'dense' | 'bm25' | 'hybrid' | 'hybrid_rerank';
 export interface RetrievalRow {
   mode: Mode;
   n: number;

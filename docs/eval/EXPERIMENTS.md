@@ -43,3 +43,21 @@ What we learned:
 ```
 
 `answer_top_k` stays at 5 (not tuned on dev, so it is not changed). This configuration will be evaluated once on all 3,729 NitiBench-CCL questions plus the same seeded 100-question end-to-end sample as the baseline, and reported next to the baseline whether it is better or worse.
+
+## Test result (single run, commit `4649834`)
+
+NitiBench-CCL, all 3,729 questions, pre-registered configuration above:
+
+| | Hybrid (before) | Hybrid + LLM rerank |
+| --- | --- | --- |
+| Hit@1 | 0.567 | 0.729 |
+| Hit@5 | 0.802 | 0.887 |
+| Hit@10 | 0.869 | 0.900 |
+| MRR | 0.667 | 0.797 |
+| nDCG@10 | 0.716 | 0.823 |
+| Retrieval p50 / p95 | 488 / 998 ms | 1,262 / 1,833 ms |
+| End-to-end citation F1 (same 100-question sample) | 0.658 | 0.697 |
+| Answerable rate | 89% | 89% |
+| Cost per question | $0.0003 | $0.0008 |
+
+This configuration is now the production default on Railway (`RERANKER=llm`, `BM25_TOKENIZER=newmm_clean`). No further tuning was done after this run.

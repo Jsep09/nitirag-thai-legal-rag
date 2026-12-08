@@ -26,15 +26,16 @@ import { BarChart } from '@mui/x-charts/BarChart';
 import { LineChart } from '@mui/x-charts/LineChart';
 import type { Mode, RetrievalRow, Suite } from './types';
 
-const MODE_ORDER: Mode[] = ['dense', 'bm25', 'hybrid'];
+const MODE_ORDER: Mode[] = ['dense', 'bm25', 'hybrid', 'hybrid_rerank'];
 const MODE_NAME: Record<Mode, string> = {
   dense: 'ค้นหาด้วยความหมาย (Dense)',
   bm25: 'ค้นหาด้วยคำ (BM25)',
   hybrid: 'ผสมสองวิธี (Hybrid)',
+  hybrid_rerank: 'ผสม + ให้ AI จัดอันดับ (ใช้จริง)',
 };
 const COLORS = {
-  light: { dense: '#257de0', bm25: '#f47230', hybrid: '#00b894' },
-  dark: { dense: '#338ced', bm25: '#e76624', hybrid: '#00a888' },
+  light: { dense: '#257de0', bm25: '#f47230', hybrid: '#00b894', hybrid_rerank: '#f2a600' },
+  dark: { dense: '#338ced', bm25: '#e76624', hybrid: '#00a888', hybrid_rerank: '#d28e05' },
 };
 const USD_TO_THB = 35;
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;

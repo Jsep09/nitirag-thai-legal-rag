@@ -3,9 +3,9 @@
 Question answering over Thai corporate & commercial law that **cites the exact statute section** for every claim, and is **measured against a published, expert-annotated benchmark** instead of hand-picked demo questions.
 
 - Benchmark: [NitiBench](https://arxiv.org/abs/2502.10868) (VISTEC / VISAI, EMNLP 2025) — CCL split, 35 Thai legislations, 5,127 sections
-- Retrieval: section-based chunking → dense (pgvector) + BM25 with Thai word segmentation (PyThaiNLP) → Reciprocal Rank Fusion (pluggable cross-encoder reranker, off by default)
+- Retrieval: section-based chunking → dense (pgvector) + BM25 with Thai word segmentation (PyThaiNLP) → Reciprocal Rank Fusion → gpt-4o-mini listwise rerank of the top 20
 - Generation: multi-turn chat (follow-ups are condensed into standalone questions), JSON-structured answers with section citations, a citation guard that drops sections that were never retrieved, and token streaming to the UI
-- Evaluation: Hit@k, Recall@k, MRR, nDCG, citation P/R/F1, latency and cost on the full benchmark — **Hit@5 0.80, citation F1 0.66** ([results](#evaluation))
+- Evaluation: Hit@k, Recall@k, MRR, nDCG, citation P/R/F1, latency and cost on the full benchmark — **Hit@1 0.73, Hit@5 0.89, citation F1 0.70** ([results](#evaluation)), tuned on a separate dev set with a pre-registered test run
 
 > Demo only, not legal advice.
 
@@ -32,13 +32,13 @@ The API contract between services lives in [`docs/api-contract.md`](docs/api-con
 
 ## Evaluation
 
-Measured on the deployed system against **all 3,729 questions of NitiBench-CCL** (2026-12-08, `text-embedding-3-large`, `gpt-4o-mini`). Reproduce with `python -m eval.run_suite`; raw numbers in [`docs/eval/suite.json`](docs/eval/suite.json). The live site has the same results explained in plain Thai under **ความแม่นยำของระบบ**.
+Measured on the deployed system against **all 3,729 questions of NitiBench-CCL** (`text-embedding-3-large`, `gpt-4o-mini`). Raw numbers: [`docs/eval/suite.json`](docs/eval/suite.json). The live site explains the same results in plain Thai under **ความแม่นยำของระบบ**.
 
-**Headline:** hybrid retrieval finds the gold section in the top 5 for **80.2%** of questions (top 10: 86.9%), and generated answers cite the right sections with **F1 0.66** at about **3 s** and **$0.0003** per question.
+**Headline (production config):** hybrid retrieval + LLM listwise rerank puts the gold section **first for 72.9%** of questions and **in the top 5 for 88.7%**, up from 56.7% / 80.2% without reranking. Answers cite the right sections with **F1 0.70** at about **3.1 s** and **$0.0008** per question.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/eval/retrieval-quality-dark.svg">
-  <img alt="Retrieval quality by mode: Hit@5, Recall@5, MRR and nDCG@10 for dense, BM25 and hybrid" src="docs/eval/retrieval-quality-light.svg">
+  <img alt="Retrieval quality by mode: Hit@5, Recall@5, MRR and nDCG@10" src="docs/eval/retrieval-quality-light.svg">
 </picture>
 
 <picture>
@@ -53,7 +53,7 @@ Measured on the deployed system against **all 3,729 questions of NitiBench-CCL**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/eval/e2e-citations-dark.svg">
-  <img alt="End-to-end citation precision, recall and F1" src="docs/eval/e2e-citations-light.svg">
+  <img alt="End-to-end citation precision, recall and F1 before and after reranking" src="docs/eval/e2e-citations-light.svg">
 </picture>
 
 | Mode | Hit@1 | Hit@5 | Recall@5 | Recall@10 | MRR | nDCG@10 | p50 ms | p95 ms |
@@ -61,23 +61,38 @@ Measured on the deployed system against **all 3,729 questions of NitiBench-CCL**
 | Dense | 0.466 | 0.707 | 0.707 | 0.786 | 0.568 | 0.621 | 268 | 365 |
 | BM25 (PyThaiNLP) | 0.555 | 0.752 | 0.752 | 0.807 | 0.640 | 0.681 | 388 | 978 |
 | Hybrid (RRF) | 0.567 | 0.802 | 0.802 | 0.869 | 0.667 | 0.716 | 488 | 998 |
+| Hybrid + LLM rerank | 0.729 | 0.887 | 0.887 | 0.900 | 0.797 | 0.823 | 1262 | 1833 |
 
-| End-to-end (n=100) | Citation P | Citation R | Citation F1 | Answerable | Dropped citations | p50 s | p95 s | Cost / query |
+| End-to-end (n=100, same sample) | Citation P | Citation R | Citation F1 | Answerable | Dropped citations | p50 s | p95 s | Cost / query |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Hybrid (RRF) + gpt-4o-mini | 0.653 | 0.670 | 0.658 | 89% | 3% | 2.9 | 5.4 | $0.0003 |
+| Hybrid + LLM rerank + gpt-4o-mini | 0.688 | 0.720 | 0.697 | 89% | 2% | 3.1 | 5.2 | $0.0008 |
+
+### How the improvement was found (without tuning on the test set)
+
+Ten retrieval configurations were compared on a **dev set from WangchanX-Legal-ThaiCCL-RAG's train split**, with NitiBench-duplicate questions removed. The winner was **committed before NitiBench was run** ([`3be3473`](https://github.com/Jsep09/nitirag-thai-legal-rag/commit/3be3473)) and then evaluated on NitiBench exactly once. All ten configurations, including the ones that made things worse, are in [`docs/eval/EXPERIMENTS.md`](docs/eval/EXPERIMENTS.md).
+
+| Change | Dev Recall@5 | Verdict |
+| --- | --- | --- |
+| Re-weighting dense/BM25, deeper candidate pool | ±0.02 | No effect |
+| Cleaned BM25 tokenizer | +0.002 | No effect (kept) |
+| Multi-query expansion | 0.000, +3.1 s | Rejected |
+| HyDE | −0.043 | Rejected: invented statute text misleads dense search |
+| **LLM listwise rerank** | **+0.104** | **Adopted** |
+
+The gain carried over to the test set (+8.5 Hit@5 on NitiBench vs +10.4 Recall@5 on dev), which is what you expect when the choice wasn't fitted to the test questions.
 
 What the numbers say:
-- **Thai lexical search beats embeddings here.** BM25 over PyThaiNLP tokens outscores `text-embedding-3-large` on every metric (Hit@1 0.555 vs 0.466). Legal questions reuse statutory wording, which exact-term matching rewards.
-- **Hybrid wins overall.** Reciprocal Rank Fusion of both adds +5.0 points Hit@5 over BM25 and +9.5 over dense, at a cost of +100 ms median latency vs BM25 (+220 ms vs dense).
-- **Answers are grounded but not yet complete.** Citation F1 0.66 is bounded by retrieval: when the gold section isn't retrieved (~20% at k=5), the model correctly says it can't answer (11% unanswerable) instead of inventing a section. Only 3% of answers needed the citation guard to drop a section that wasn't retrieved.
+- **Thai lexical search beats embeddings here.** BM25 over PyThaiNLP tokens outscores `text-embedding-3-large` on every metric. Legal questions reuse statutory wording.
+- **Reranking fixes ordering, not coverage.** It lifts Hit@1 by 16 points, but it can only reorder the top 20 fused candidates, so Hit@10 moves just 0.869 → 0.900.
+- **The bottleneck is now generation.** Retrieval improved far more than end-to-end citation F1 (+0.04), and the answerable rate stayed at 89%: the model still declines or under-cites some questions whose gold section it was given.
 
 Methodology notes:
-- Every NitiBench-CCL question here has exactly one gold section, so Hit@k equals Recall@k.
-- Retrieval metrics cover the full split; the end-to-end row is a seeded random sample of 100 questions (citation sets compared exactly against gold, no LLM judge).
+- Every NitiBench-CCL question has exactly one gold section, so Hit@k equals Recall@k there.
+- The end-to-end rows use the same seeded random sample of 100 questions; citation sets are compared exactly against gold, no LLM judge.
 - Latency is measured on Railway with 8 concurrent queries; cost uses gpt-4o-mini list prices.
-- `eval-gate.yml` can re-run a retrieval eval on PRs and fail below `eval/thresholds.json`.
 
-Next experiments (not run yet): cross-encoder reranking, embedding fine-tuning on WangchanX-Legal-ThaiCCL-RAG, an LLM-judge faithfulness score validated against human ratings, and comparison with the published NitiBench baselines.
+Next experiments: generation-side fixes (prompting the model to answer when a retrieved section clearly applies), a cross-encoder reranker, embedding fine-tuning on WangchanX train, and comparison with the published NitiBench baselines.
 
 ## Quickstart (local)
 
