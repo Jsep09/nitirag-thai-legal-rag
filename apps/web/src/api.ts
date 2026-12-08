@@ -34,6 +34,7 @@ export interface AnswerResponse {
   latency_ms: number;
   model: string;
   standalone_question?: string;
+  language?: 'th' | 'en';
 }
 
 export class ApiError extends Error {

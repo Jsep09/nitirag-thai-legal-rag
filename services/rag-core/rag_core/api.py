@@ -31,13 +31,14 @@ from rag_core.generation.chain import (
     generate,
     stream_generate,
 )
-from rag_core.generation.condense import build_condense_chain, condense_question
+from rag_core.generation.condense import build_condense_chain, condense_question, needs_prep
 from rag_core.generation.history import (
     MAX_HISTORY_ITEMS,
     MAX_HISTORY_TOTAL_CHARS,
     Turn,
     recent_turns,
 )
+from rag_core.generation.language import Language, detect_language
 from rag_core.ingest.chunking import load_corpus
 from rag_core.retrieval import Hit, Mode, Retriever, build_retriever
 from rag_core.retrieval.expansion import QueryExpander
@@ -119,6 +120,7 @@ class AnswerResponse(BaseModel):
     latency_ms: int
     model: str
     standalone_question: str
+    language: Language = "th"
 
 
 class HealthResponse(BaseModel):
@@ -330,7 +332,7 @@ def _items(hits: list[Hit]) -> list[RetrievedItem]:
 
 
 def _answer_response(
-    rt: Runtime, res: GuardedAnswer, start: float, standalone_question: str
+    rt: Runtime, res: GuardedAnswer, start: float, standalone_question: str, language: Language
 ) -> AnswerResponse:
     return AnswerResponse(
         answer=res.answer,
@@ -340,14 +342,18 @@ def _answer_response(
         latency_ms=_ms(start),
         model=rt.settings.openai_chat_model,
         standalone_question=standalone_question,
+        language=language,
     )
 
 
 async def _condense(rt: Runtime, req: AnswerRequest) -> str:
-    """Standalone question (no LLM call when history is empty or no condenser is configured)."""
+    """Standalone Thai search question.
+
+    No LLM call for a Thai question with empty history, or when no condenser is configured.
+    """
     history = recent_turns(req.history)
     chain = getattr(rt, "condense_chain", None)
-    if not history or chain is None:
+    if chain is None or not needs_prep(req.question, history):
         return req.question
     return await run_in_threadpool(condense_question, chain, req.question, history, rt.config)
 
@@ -397,6 +403,7 @@ async def answer(req: AnswerRequest) -> AnswerResponse:
     release = await _acquire_llm_slot()
     try:
         start = time.perf_counter()
+        language = detect_language(req.question)
         standalone = await _condense(rt, req)
         hits = await run_in_threadpool(
             rt.retriever(req.mode).retrieve, standalone, rt.settings.answer_k, rt.config
@@ -409,6 +416,7 @@ async def answer(req: AnswerRequest) -> AnswerResponse:
             rt.config,
             rt.settings.max_context_chars,
             recent_turns(req.history),
+            language,
         )
         log.info(
             "answer",
@@ -420,7 +428,7 @@ async def answer(req: AnswerRequest) -> AnswerResponse:
                 }
             },
         )
-        return _answer_response(rt, res, start, standalone)
+        return _answer_response(rt, res, start, standalone, language)
     finally:
         release()
 
@@ -437,7 +445,8 @@ async def answer_stream(req: AnswerRequest) -> StreamingResponse:
     async def events() -> AsyncIterator[str]:
         start = time.perf_counter()
         try:
-            if req.history:
+            language = detect_language(req.question)
+            if needs_prep(req.question, req.history):
                 yield _sse("status", {"stage": "condensing"})
             standalone = await _condense(rt, req)
             yield _sse("status", {"stage": "retrieving", "standalone_question": standalone})
@@ -453,11 +462,15 @@ async def answer_stream(req: AnswerRequest) -> StreamingResponse:
                 rt.config,
                 rt.settings.max_context_chars,
                 recent_turns(req.history),
+                language,
             ):
                 if isinstance(item, str):
                     yield _sse("token", {"delta": item})
                 else:
-                    yield _sse("result", _answer_response(rt, item, start, standalone).model_dump())
+                    yield _sse(
+                        "result",
+                        _answer_response(rt, item, start, standalone, language).model_dump(),
+                    )
         except Exception:
             log.exception("answer stream failed")
             # Generic on purpose: SDK exception text could echo request details.

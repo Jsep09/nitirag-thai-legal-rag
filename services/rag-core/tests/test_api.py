@@ -86,7 +86,7 @@ def test_retrieve_and_answer_ready(client):
 
 def test_answer_stream_tokens_accumulate_and_result_last(client):
     client.app.state.runtime = fake_runtime()
-    r = client.post("/answer/stream", json={"question": "q"})
+    r = client.post("/answer/stream", json={"question": "คำถาม"})
     assert r.headers["content-type"].startswith("text/event-stream")
     events = parse_sse(r.text)
     names = [e for e, _ in events]

@@ -130,9 +130,9 @@ def test_only_last_six_turns_used(client):
 def test_answer_without_history_standalone_equals_question(client):
     rt = runtime(recording("should not be called"))
     client.app.state.runtime = rt
-    r = client.post("/answer", json={"question": "q"}).json()
-    assert r["standalone_question"] == "q"
-    assert rt.queries == ["q"]
+    r = client.post("/answer", json={"question": "คำถาม"}).json()
+    assert r["standalone_question"] == "คำถาม"
+    assert rt.queries == ["คำถาม"]
 
 
 def test_history_validation(client):
@@ -170,6 +170,6 @@ def test_stream_event_order_with_history(client):
 
 def test_stream_without_history_skips_condensing(client):
     client.app.state.runtime = runtime(recording("unused"))
-    events = parse_sse(client.post("/answer/stream", json={"question": "q"}).text)
-    assert events[0] == ("status", {"stage": "retrieving", "standalone_question": "q"})
+    events = parse_sse(client.post("/answer/stream", json={"question": "คำถาม"}).text)
+    assert events[0] == ("status", {"stage": "retrieving", "standalone_question": "คำถาม"})
     assert all(d != {"stage": "condensing"} for _, d in events)

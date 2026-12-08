@@ -17,6 +17,7 @@ import StopIcon from '@mui/icons-material/Stop';
 import GavelIcon from '@mui/icons-material/Gavel';
 import MenuIcon from '@mui/icons-material/Menu';
 import { askStream } from './api';
+import { detectLanguage } from './chat/language';
 import { AssistantBubble, UserBubble } from './components/MessageBubble';
 import SidebarContent, { SIDEBAR_WIDTH } from './components/Sidebar';
 import {
@@ -61,6 +62,13 @@ const SUGGESTIONS: { topic: string; questions: string[] }[] = [
     questions: [
       'นายหน้ามีอำนาจรับชำระหนี้แทนคู่สัญญาหรือไม่',
       'นายหน้าจะได้ค่าบำเหน็จเมื่อไร',
+    ],
+  },
+  {
+    topic: 'Ask in English',
+    questions: [
+      'Can a broker accept payment on behalf of a party to the contract?',
+      'How many promoters does a public limited company need?',
     ],
   },
 ];
@@ -183,7 +191,7 @@ export default function App() {
     abortRef.current = ctrl;
     patch(assistantId, {
       status: 'streaming',
-      stage: history.length ? 'condensing' : 'retrieving',
+      stage: history.length || detectLanguage(q) === 'en' ? 'condensing' : 'retrieving',
       text: '',
       data: undefined,
       error: undefined,
@@ -369,6 +377,9 @@ export default function App() {
                     <Typography sx={{ mb: 1 }}>
                       ถามเรื่อง<b>ห้างหุ้นส่วน บริษัท และกฎหมายพาณิชย์</b>เป็นภาษาไทยได้เลย ระบบจะค้นจากคลังกฎหมาย 35 ฉบับ
                       (5,127 มาตรา) แล้วตอบพร้อม<b>บอกเลขมาตราที่ใช้อ้างอิง</b> ให้กดดูตัวบทได้ทุกครั้ง
+                    </Typography>
+                    <Typography sx={{ mb: 1 }} lang="en">
+                      You can also ask in English — answers cite the Thai statute sections.
                     </Typography>
                     <Typography color="text.secondary" variant="body2" sx={{ mb: 2.5 }}>
                       คุยต่อเนื่องได้ เช่น ถามต่อว่า “แล้วถ้าเป็นบริษัทมหาชนล่ะ” ถ้าในคลังไม่มีมาตราที่ตอบได้ ระบบจะบอกตรง ๆ

@@ -8,6 +8,7 @@ export const answerSchema = z.object({
   latency_ms: z.number(),
   model: z.string(),
   standalone_question: z.string().optional(),
+  language: z.enum(["th", "en"]).optional(),
 });
 export type AnswerResponse = z.infer<typeof answerSchema>;
 

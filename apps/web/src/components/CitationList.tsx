@@ -2,12 +2,13 @@ import { Accordion, AccordionDetails, AccordionSummary, Box, Typography } from '
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import type { Citation } from '../api';
 
-export default function CitationList({ citations }: { citations: Citation[] }) {
+export default function CitationList({ citations, lang = 'th' }: { citations: Citation[]; lang?: 'th' | 'en' }) {
+  const heading = lang === 'en' ? 'Cited sections' : 'มาตราที่อ้างอิง';
   if (!citations.length) return null;
   return (
-    <Box component="section" aria-label="มาตราที่อ้างอิง" sx={{ mt: 2 }}>
+    <Box component="section" aria-label={heading} sx={{ mt: 2 }}>
       <Typography variant="subtitle2" component="h3" gutterBottom>
-        มาตราที่อ้างอิง
+        {heading}
       </Typography>
       {citations.map((c, i) => (
         <Accordion key={`${c.law}-${c.section}-${i}`} disableGutters variant="outlined">
@@ -16,7 +17,7 @@ export default function CitationList({ citations }: { citations: Citation[] }) {
               {c.law}
             </Typography>
             <Typography component="strong" sx={{ fontWeight: 600 }}>
-              มาตรา {c.section}
+              {lang === 'en' ? 'Section' : 'มาตรา'} {c.section}
             </Typography>
           </AccordionSummary>
           <AccordionDetails>

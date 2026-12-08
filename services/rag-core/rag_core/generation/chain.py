@@ -8,13 +8,14 @@ from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.output_parsers import JsonOutputParser
-from langchain_core.runnables import Runnable
+from langchain_core.runnables import Runnable, RunnableBranch
 from pydantic import BaseModel, Field
 
 from rag_core.config import Settings
 from rag_core.generation.citations import guard_citations
 from rag_core.generation.history import Turn, to_messages
-from rag_core.generation.prompts import PROMPT
+from rag_core.generation.language import Language
+from rag_core.generation.prompts import PROMPT, PROMPT_EN
 from rag_core.retrieval.factory import Hit
 
 
@@ -81,7 +82,11 @@ def build_aux_llm(settings: Settings) -> BaseChatModel:
 
 def build_chain(llm: BaseChatModel) -> Runnable[dict[str, Any], Any]:
     """prompt | llm(json_object) | JsonOutputParser. astream() yields growing partial dicts."""
-    return PROMPT | llm.bind(response_format={"type": "json_object"}) | JsonOutputParser()
+    bound = llm.bind(response_format={"type": "json_object"})
+    return RunnableBranch(
+        (lambda x: x.get("answer_language") == "en", PROMPT_EN | bound | JsonOutputParser()),
+        PROMPT | bound | JsonOutputParser(),
+    )
 
 
 def cap_hits(hits: list[Hit], max_chars: int = 12000) -> list[Hit]:
@@ -118,10 +123,16 @@ def generate(
     config: Any = None,
     max_context_chars: int = 12000,
     history: list[Turn] | None = None,
+    answer_language: Language = "th",
 ) -> GuardedAnswer:
     hits = cap_hits(hits, max_context_chars)
     raw = chain.invoke(
-        {"question": question, "context": format_context(hits), "history": to_messages(history)},
+        {
+            "question": question,
+            "context": format_context(hits),
+            "history": to_messages(history),
+            "answer_language": answer_language,
+        },
         config=config,
     )
     return finalize(raw, hits)
@@ -134,6 +145,7 @@ async def stream_generate(
     config: Any = None,
     max_context_chars: int = 12000,
     history: list[Turn] | None = None,
+    answer_language: Language = "th",
 ) -> AsyncIterator[str | GuardedAnswer]:
     """Yield answer-text deltas (str), then a final GuardedAnswer."""
     hits = cap_hits(hits, max_context_chars)
@@ -143,6 +155,7 @@ async def stream_generate(
         "question": question,
         "context": format_context(hits),
         "history": to_messages(history),
+        "answer_language": answer_language,
     }
     async for partial in chain.astream(inputs, config=config):
         if not isinstance(partial, dict):
