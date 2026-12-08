@@ -16,7 +16,21 @@ export interface AppDeps {
   logger?: Logger;
 }
 
-const chatBody = z.object({ question: z.string().trim().min(1).max(1000) });
+const historyTurn = z.object({
+  role: z.enum(["user", "assistant"]),
+  content: z.string().trim().min(1).max(2000),
+});
+const chatBody = z.object({
+  question: z.string().trim().min(1).max(1000),
+  history: z
+    .array(historyTurn)
+    .max(10)
+    .refine((h) => h.reduce((n, t) => n + t.content.length, 0) <= 8000, {
+      message: "total history content must be at most 8000 characters",
+    })
+    .default([]),
+});
+type ChatInput = z.infer<typeof chatBody>;
 
 class HttpError extends Error {
   constructor(
@@ -64,7 +78,7 @@ export function createApp({ config, ragCore, logger }: AppDeps) {
       ],
     }),
   );
-  app.use(express.json({ limit: "16kb" }));
+  app.use(express.json({ limit: "64kb" }));
 
   app.get("/health", async (_req, res) => {
     const ok = await ragCore.health();
@@ -91,8 +105,8 @@ export function createApp({ config, ragCore, logger }: AppDeps) {
   });
 
   /** Validates the body, then charges the daily caps. Throws HttpError(429) when exceeded. */
-  const admit = (req: Request): string => {
-    const question = parseBody(req);
+  const admit = (req: Request): ChatInput => {
+    const input = parseBody(req);
     const denied = limits.admit(req.ip ?? "unknown");
     if (denied) {
       throw new HttpError(
@@ -102,24 +116,24 @@ export function createApp({ config, ragCore, logger }: AppDeps) {
           : "Daily request limit reached for your address. Please try again tomorrow.",
       );
     }
-    return question;
+    return input;
   };
 
-  const parseBody = (req: Request): string => {
+  const parseBody = (req: Request): ChatInput => {
     const r = chatBody.safeParse(req.body);
     if (!r.success) {
       throw new HttpError(400, r.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
     }
-    return r.data.question;
+    return r.data;
   };
 
   app.post("/api/chat", async (req, res) => {
-    const question = admit(req);
+    const { question, history } = admit(req);
     const ac = new AbortController();
     res.on("close", () => {
       if (!res.writableFinished) ac.abort();
     });
-    const result = await ragCore.answer(question, ac.signal);
+    const result = await ragCore.answer(question, history, ac.signal);
     // TODO(prisma): persist chat history
     res.json(result);
   });
@@ -129,7 +143,7 @@ export function createApp({ config, ragCore, logger }: AppDeps) {
   };
 
   app.post("/api/chat/stream", async (req, res) => {
-    const question = admit(req);
+    const { question, history } = admit(req);
     const release = limits.openStream(req.ip ?? "unknown");
     if (!release) {
       throw new HttpError(429, "Too many concurrent streams, please wait for one to finish.");
@@ -142,7 +156,7 @@ export function createApp({ config, ragCore, logger }: AppDeps) {
 
     let upstream: ReadableStream<Uint8Array>;
     try {
-      upstream = await ragCore.answerStream(question, ac.signal);
+      upstream = await ragCore.answerStream(question, history, ac.signal);
     } catch (err) {
       if (ac.signal.aborted) return;
       req.log.error({ err }, "stream upstream failed to start");

@@ -95,7 +95,7 @@ describe("POST /api/chat", () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual(sample);
     expect(res.headers["x-request-id"]).toBe("rid-1");
-    expect(ragCore.answer).toHaveBeenCalledWith("hello", expect.anything());
+    expect(ragCore.answer).toHaveBeenCalledWith("hello", [], expect.anything());
   });
 
   it("502 when rag-core fails", async () => {
@@ -135,7 +135,7 @@ describe("POST /api/chat/stream", () => {
     const tokens = [...res.text.matchAll(/event: token\ndata: (.*)\n/g)].map((m) => JSON.parse(m[1]!).delta);
     expect(tokens).toEqual(["A", "B", "C"]);
     expect(res.text.indexOf("event: result")).toBeGreaterThan(res.text.lastIndexOf("event: token"));
-    expect(ragCore.answerStream).toHaveBeenCalledWith("q", expect.anything());
+    expect(ragCore.answerStream).toHaveBeenCalledWith("q", [], expect.anything());
   });
 
   it("emits a single error event if upstream fails before streaming", async () => {
@@ -289,8 +289,8 @@ describe("rag-core client", () => {
         : new Response(JSON.stringify(sample), { headers: { "content-type": "application/json" } });
     }) as unknown as typeof fetch;
     const c = mk(fetchImpl);
-    await c.answer("q");
-    await c.answerStream("q");
+    await c.answer("q", []);
+    await c.answerStream("q", []);
     expect(calls).toHaveLength(2);
     for (const h of calls) expect(h.get("x-internal-token")).toBe("tok-".repeat(10));
   });
@@ -319,5 +319,47 @@ describe("limits UTC-day reset", () => {
     expect(l.admit("a")).toBe("ip");
     t = Date.UTC(2026, 0, 2, 0, 0, 1);
     expect(l.admit("a")).toBeNull();
+  });
+});
+
+describe("conversation history", () => {
+  const turn = (role: string, content: string) => ({ role, content });
+  const history = [turn("user", "บริษัทจำกัดต้องมีผู้ก่อตั้งกี่คน"), turn("assistant", "อย่างน้อย 3 คน")];
+
+  it("forwards history to rag-core on /api/chat and /api/chat/stream", async () => {
+    const { app, ragCore } = build();
+    const a = await request(app).post("/api/chat").send({ question: "แล้วห้างหุ้นส่วนล่ะ", history });
+    expect(a.status).toBe(200);
+    expect(ragCore.answer).toHaveBeenCalledWith("แล้วห้างหุ้นส่วนล่ะ", history, expect.anything());
+    const b = await request(app).post("/api/chat/stream").send({ question: "q", history }).buffer(true);
+    expect(b.status).toBe(200);
+    expect(ragCore.answerStream).toHaveBeenCalledWith("q", history, expect.anything());
+  });
+
+  it("accepts a missing history", async () => {
+    const { app } = build();
+    const res = await request(app).post("/api/chat").send({ question: "q" });
+    expect(res.status).toBe(200);
+  });
+
+  it.each(["/api/chat", "/api/chat/stream"])("rejects invalid history on %s with 400", async (path) => {
+    const { app, ragCore } = build();
+    const eleven = Array.from({ length: 11 }, (_, i) => turn(i % 2 ? "assistant" : "user", "x"));
+    const big = Array.from({ length: 5 }, (_, i) => turn(i % 2 ? "assistant" : "user", "ก".repeat(1700)));
+    for (const h of [eleven, big, [turn("system", "x")], [turn("user", "   ")], [turn("user", "ก".repeat(2001))]]) {
+      const res = await request(app).post(path).send({ question: "q", history: h });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: expect.any(String), requestId: expect.any(String) });
+    }
+    expect(ragCore.answer).not.toHaveBeenCalled();
+    expect(ragCore.answerStream).not.toHaveBeenCalled();
+  });
+
+  it("accepts a maximal Thai history within the body limit and counts one daily request", async () => {
+    const { app } = build({}, { dailyLimitPerIp: 2 });
+    const max = Array.from({ length: 4 }, (_, i) => turn(i % 2 ? "assistant" : "user", "ก".repeat(2000)));
+    expect((await request(app).post("/api/chat").send({ question: "q", history: max })).status).toBe(200);
+    expect((await request(app).post("/api/chat").send({ question: "q", history: max })).status).toBe(200);
+    expect((await request(app).post("/api/chat").send({ question: "q", history: max })).status).toBe(429);
   });
 });

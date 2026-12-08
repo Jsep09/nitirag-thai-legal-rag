@@ -7,8 +7,14 @@ export const answerSchema = z.object({
   dropped_citations: z.array(z.string()),
   latency_ms: z.number(),
   model: z.string(),
+  standalone_question: z.string().optional(),
 });
 export type AnswerResponse = z.infer<typeof answerSchema>;
+
+export interface HistoryTurn {
+  role: "user" | "assistant";
+  content: string;
+}
 
 export class UpstreamError extends Error {
   readonly status = 502;
@@ -20,9 +26,9 @@ export class UpstreamError extends Error {
 
 export interface RagCoreClient {
   health(signal?: AbortSignal): Promise<boolean>;
-  answer(question: string, signal?: AbortSignal): Promise<AnswerResponse>;
+  answer(question: string, history: HistoryTurn[], signal?: AbortSignal): Promise<AnswerResponse>;
   /** Opens rag-core POST /answer/stream and returns the raw SSE byte stream. Rejects with UpstreamError if it cannot start. */
-  answerStream(question: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>;
+  answerStream(question: string, history: HistoryTurn[], signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>;
 }
 
 export interface RagCoreClientOptions {
@@ -54,13 +60,13 @@ export function createRagCoreClient(opts: RagCoreClientOptions): RagCoreClient {
       }
     },
 
-    async answer(question, signal) {
+    async answer(question, history, signal) {
       let res: Response;
       try {
         res = await doFetch(`${opts.baseUrl}/answer`, {
           method: "POST",
           headers: { "content-type": "application/json", "x-internal-token": opts.internalToken },
-          body: JSON.stringify({ question }),
+          body: JSON.stringify({ question, history }),
           signal: withTimeout(opts.timeoutMs, signal),
         });
       } catch (err) {
@@ -79,7 +85,7 @@ export function createRagCoreClient(opts: RagCoreClientOptions): RagCoreClient {
       return parsed.data;
     },
 
-    async answerStream(question, signal) {
+    async answerStream(question, history, signal) {
       let res: Response;
       try {
         res = await doFetch(`${opts.baseUrl}/answer/stream`, {
@@ -89,7 +95,7 @@ export function createRagCoreClient(opts: RagCoreClientOptions): RagCoreClient {
             accept: "text/event-stream",
             "x-internal-token": opts.internalToken,
           },
-          body: JSON.stringify({ question }),
+          body: JSON.stringify({ question, history }),
           signal: withTimeout(opts.timeoutMs, signal),
         });
       } catch (err) {
