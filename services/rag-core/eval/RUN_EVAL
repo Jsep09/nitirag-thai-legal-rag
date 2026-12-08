@@ -1,2 +1,2 @@
 Touch this file to re-run the evaluation job on Railway (eval-runner watches it).
-last run: 2026-12-08T08:48:38Z (experiments on dev set)
+last run: 2026-12-08T09:18:28Z (single NitiBench run of the pre-registered config, commit 3be3473)
