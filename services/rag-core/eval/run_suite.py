@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import random
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -29,7 +30,8 @@ from eval.metrics import citation_prf, retrieval_metrics
 from rag_core.config import get_settings
 from rag_core.ingest.chunking import section_key
 
-REPORT_DIR = Path(__file__).parent / "reports"
+# Writable in the non-root container (HOME=/app/data); falls back to eval/reports locally.
+REPORT_DIR = Path(os.environ.get("EVAL_REPORT_DIR", Path(__file__).parent / "reports"))
 KS = (1, 3, 5, 10)
 MARKER = "EVAL_SUITE_RESULT"
 
@@ -135,17 +137,23 @@ def main(argv: list[str] | None = None) -> int:
     for mode in [m.strip() for m in args.modes.split(",") if m.strip()]:
         log.info("retrieval eval: %s on %d questions", mode, len(retr_set))
         report["retrieval"].append(eval_retrieval(rt, mode, retr_set, args.workers))
-        log.info("done %s: %s", mode, report["retrieval"][-1]["metrics"])
+        log.info("done %s: %s", mode, report["retrieval"][-1])
 
     if args.e2e:
         sample = random.Random(args.seed).sample(examples, min(args.e2e, len(examples)))
         log.info("end-to-end eval: %s on %d sampled questions", args.e2e_mode, len(sample))
         report["e2e"] = eval_e2e(rt, args.e2e_mode, sample)
+        log.info("done e2e: %s", report["e2e"])
 
-    REPORT_DIR.mkdir(exist_ok=True)
-    out = REPORT_DIR / f"suite-{report['timestamp'].replace(':', '')}.json"
-    out.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    # Print first: the log line is the durable copy (container disks are ephemeral).
     print(f"{MARKER} {json.dumps(report, ensure_ascii=False)}", flush=True)
+    try:
+        REPORT_DIR.mkdir(parents=True, exist_ok=True)
+        out = REPORT_DIR / f"suite-{report['timestamp'].replace(':', '')}.json"
+        out.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+        log.info("wrote %s", out)
+    except OSError as e:
+        log.warning("could not write report file (%s); result is in the log line above", e)
     return 0
 
 

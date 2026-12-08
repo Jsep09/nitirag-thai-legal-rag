@@ -25,7 +25,12 @@ rerank = ["sentence-transformers==6.3.0"]
 [dependency-groups]
 observability = ["langfuse==5.3.0"]
 eval = ["ragas==0.4.4"]
-dev = ["pytest==9.2.0", "httpx==0.29.0", "ruff==0.17.6"]
+dev = [
+    "pytest==9.2.0",
+    "httpx==0.29.0",
+    "ruff==0.17.6",
+    "matplotlib>=3.11.2",
+]
 
 [tool.uv]
 default-groups = ["dev"]

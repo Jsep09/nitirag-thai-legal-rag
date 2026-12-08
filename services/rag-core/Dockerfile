@@ -16,7 +16,7 @@ USER app
 
 # The app user has no home directory; point every library cache at the writable data dir
 # (Hugging Face datasets/models, PyThaiNLP dictionaries).
-ENV HOME=/app/data HF_HOME=/app/data/hf PYTHAINLP_DATA_DIR=/app/data/pythainlp
+ENV HOME=/app/data HF_HOME=/app/data/hf PYTHAINLP_DATA_DIR=/app/data/pythainlp EVAL_REPORT_DIR=/app/data/reports
 ENV PORT=8000
 EXPOSE 8000
 # On first boot with an empty vector table the service ingests the corpus itself;
