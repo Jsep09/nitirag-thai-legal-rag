@@ -3,10 +3,25 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+EXPERIMENT_KEYS = frozenset(
+    {
+        "hybrid_weights",
+        "candidate_k",
+        "rrf_c",
+        "bm25_tokenizer",
+        "query_expansion",
+        "reranker",
+        "rerank_top_n",
+        "answer_top_k",
+        "top_k",
+        "max_context_chars",
+    }
+)
 
 
 class Settings(BaseSettings):
@@ -33,7 +48,16 @@ class Settings(BaseSettings):
     candidate_k: int = Field(default=20, ge=1, le=200)
     hybrid_weights: str = "0.5,0.5"  # dense,bm25
 
-    reranker: Literal["noop", "cross_encoder"] = "noop"
+    # Experiment knobs: every default below preserves the original production behaviour.
+    answer_top_k: int | None = Field(default=None, ge=1, le=50)  # None -> top_k
+    rrf_c: int = Field(default=60, ge=1, le=1000)  # EnsembleRetriever RRF constant
+    bm25_tokenizer: Literal["newmm", "newmm_clean"] = "newmm"
+    query_expansion: Literal["none", "multi", "hyde"] = "none"
+    expansion_max_tokens: int = Field(default=300, ge=1, le=1000)
+    rerank_top_n: int = Field(default=20, ge=1, le=100)  # candidates shown to the LLM reranker
+    rerank_max_tokens: int = Field(default=200, ge=1, le=1000)
+
+    reranker: Literal["noop", "cross_encoder", "llm"] = "noop"
     rerank_model: str = "BAAI/bge-reranker-v2-m3"
 
     table_name: str = "legal_sections"
@@ -88,6 +112,26 @@ class Settings(BaseSettings):
             raise ValueError("HYBRID_WEIGHTS must be 'dense,bm25', e.g. '0.5,0.5'")
         [float(p) for p in parts]
         return v
+
+    @property
+    def answer_k(self) -> int:
+        """Sections passed to the answer LLM."""
+        return self.answer_top_k or self.top_k
+
+    def with_overrides(self, overrides: dict[str, Any] | None) -> Settings:
+        """Validated copy with experiment overrides (keys limited to EXPERIMENT_KEYS)."""
+        if not overrides:
+            return self
+        bad = set(overrides) - EXPERIMENT_KEYS
+        if bad:
+            raise ValueError(
+                f"unknown experiment keys {sorted(bad)}; allowed: {sorted(EXPERIMENT_KEYS)}"
+            )
+        ov = dict(overrides)
+        w = ov.get("hybrid_weights")
+        if isinstance(w, list | tuple):
+            ov["hybrid_weights"] = ",".join(str(float(x)) for x in w)
+        return type(self).model_validate({**self.model_dump(), **ov})
 
     @property
     def weights(self) -> tuple[float, float]:

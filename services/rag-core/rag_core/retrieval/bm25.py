@@ -8,7 +8,7 @@ from langchain_community.retrievers import BM25Retriever
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
 
-from rag_core.retrieval.tokenize import thai_tokenize
+from rag_core.retrieval.tokenize import get_tokenizer
 
 
 class ScoredBM25Retriever(BM25Retriever):
@@ -27,6 +27,6 @@ class ScoredBM25Retriever(BM25Retriever):
         ]
 
 
-def build_bm25(docs: list[Document], k: int) -> BM25Retriever:
-    kwargs: dict[str, Any] = {"preprocess_func": thai_tokenize, "k": k}
+def build_bm25(docs: list[Document], k: int, tokenizer: str = "newmm") -> BM25Retriever:
+    kwargs: dict[str, Any] = {"preprocess_func": get_tokenizer(tokenizer), "k": k}
     return ScoredBM25Retriever.from_documents(docs, **kwargs)

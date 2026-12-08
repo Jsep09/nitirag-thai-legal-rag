@@ -63,6 +63,22 @@ def build_condense_llm(settings: Settings) -> BaseChatModel:
     )
 
 
+def build_aux_llm(settings: Settings) -> BaseChatModel:
+    """Chat model for retrieval-side helpers (expansion, rerank); callers bind max_tokens."""
+    from langchain_openai import ChatOpenAI
+
+    if settings.openai_api_key is None:
+        raise RuntimeError("OPENAI_API_KEY is not set")
+    return ChatOpenAI(
+        model=settings.openai_chat_model,
+        temperature=0,
+        api_key=settings.openai_api_key.get_secret_value(),
+        max_tokens=settings.expansion_max_tokens,
+        timeout=settings.openai_timeout_s,
+        max_retries=2,
+    )
+
+
 def build_chain(llm: BaseChatModel) -> Runnable[dict[str, Any], Any]:
     """prompt | llm(json_object) | JsonOutputParser. astream() yields growing partial dicts."""
     return PROMPT | llm.bind(response_format={"type": "json_object"}) | JsonOutputParser()

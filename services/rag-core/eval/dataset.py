@@ -67,8 +67,24 @@ def rows_to_examples(
     return out
 
 
-def load_examples(split: str | None = None, *, ignore_law: bool = False) -> list[EvalExample]:
+def load_examples(
+    split: str | None = None, *, ignore_law: bool = False, expected_n: int | None = None
+) -> list[EvalExample]:
+    """Load NitiBench examples. `expected_n` asserts the raw split size (no silent shrinkage)."""
     from datasets import load_dataset
 
     ds = load_dataset(DATASET, split=split or DEFAULT_SPLIT)
+    if expected_n is not None and len(ds) != expected_n:
+        raise AssertionError(f"{DATASET} split has {len(ds)} rows, expected {expected_n}")
     return rows_to_examples(ds, ignore_law=ignore_law)
+
+
+def load_questions(split: str | None = None) -> list[str]:
+    """QUESTION TEXTS ONLY (no gold labels). Used solely for the dev-set leakage check."""
+    from datasets import load_dataset
+
+    ds = load_dataset(DATASET, split=split or DEFAULT_SPLIT)
+    col = next((c for c in QUESTION_FIELDS if c in ds.column_names), "")
+    if not col:
+        raise SchemaError(f"No question column; available columns: {ds.column_names}")
+    return [str(q) for q in ds[col]]

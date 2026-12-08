@@ -24,6 +24,7 @@ from rag_core import __version__
 from rag_core.config import Settings, get_settings
 from rag_core.generation.chain import (
     GuardedAnswer,
+    build_aux_llm,
     build_chain,
     build_condense_llm,
     build_llm,
@@ -39,6 +40,7 @@ from rag_core.generation.history import (
 )
 from rag_core.ingest.chunking import load_corpus
 from rag_core.retrieval import Hit, Mode, Retriever, build_retriever
+from rag_core.retrieval.expansion import QueryExpander
 from rag_core.retrieval.rerank import build_reranker
 from rag_core.security import install_scrubber, require_internal_token, scrub
 
@@ -139,37 +141,67 @@ class Runtime:
         vectorstore: Any,
         chain: Runnable[Any, Any],
         condense_chain: Runnable[Any, Any] | None = None,
+        aux_llm: Runnable[Any, Any] | None = None,
     ):
         self.settings = settings
         self._corpus = corpus
         self._store = vectorstore
         self.chain = chain
         self.condense_chain = condense_chain
+        self.aux_llm = aux_llm  # query expansion / LLM rerank (experiments)
         self._retrievers: dict[str, Retriever] = {}
-        self._reranker: Any = None
+        self._rerankers: dict[tuple[Any, ...], Any] = {}
+        self._expanders: dict[str, QueryExpander] = {}
+        self._bm25_cache: dict[str, Any] = {}
         self.callbacks: list[Any] = _langfuse_callbacks(settings)
 
     @property
     def config(self) -> dict[str, Any] | None:
         return {"callbacks": self.callbacks} if self.callbacks else None
 
-    def retriever(self, mode: Mode) -> Retriever:
-        if mode not in self._retrievers:
+    @property
+    def corpus(self) -> list[Any]:
+        return self._corpus
+
+    def effective_settings(self, overrides: dict[str, Any] | None = None) -> Settings:
+        return self.settings.with_overrides(overrides)
+
+    def retriever(self, mode: Mode, overrides: dict[str, Any] | None = None) -> Retriever:
+        """Retriever for `mode`; `overrides` (experiment keys only) are cached per combination."""
+        key = mode if not overrides else f"{mode}|{json.dumps(overrides, sort_keys=True)}"
+        if key not in self._retrievers:
+            eff = self.effective_settings(overrides)
             reranker = None
             if mode == "hybrid_rerank":
-                if self._reranker is None:
-                    self._reranker = build_reranker(
-                        self.settings.reranker, self.settings.rerank_model
+                rk = (eff.reranker, eff.rerank_model, eff.rerank_top_n, eff.rerank_max_tokens)
+                if rk not in self._rerankers:
+                    self._rerankers[rk] = build_reranker(
+                        eff.reranker,
+                        eff.rerank_model,
+                        llm=self.aux_llm,
+                        top_n=eff.rerank_top_n,
+                        max_tokens=eff.rerank_max_tokens,
                     )
-                reranker = self._reranker
-            self._retrievers[mode] = build_retriever(
+                reranker = self._rerankers[rk]
+            expander = None
+            if eff.query_expansion != "none":
+                if self.aux_llm is None:
+                    raise RuntimeError("query_expansion needs an LLM (OPENAI_API_KEY)")
+                if eff.query_expansion not in self._expanders:  # shares its cache across configs
+                    self._expanders[eff.query_expansion] = QueryExpander(
+                        self.aux_llm, eff.query_expansion, eff.expansion_max_tokens
+                    )
+                expander = self._expanders[eff.query_expansion]
+            self._retrievers[key] = build_retriever(
                 mode,
-                settings=self.settings,
+                settings=eff,
                 corpus=self._corpus,
                 vectorstore=self._store,
                 reranker=reranker,
+                expander=expander,
+                bm25_cache=self._bm25_cache,
             )
-        return self._retrievers[mode]
+        return self._retrievers[key]
 
 
 def _langfuse_callbacks(settings: Settings) -> list[Any]:
@@ -223,6 +255,7 @@ def build_runtime(settings: Settings) -> Runtime:
         vectorstore=get_vectorstore(settings),
         chain=build_chain(build_llm(settings)),
         condense_chain=build_condense_chain(build_condense_llm(settings)),
+        aux_llm=build_aux_llm(settings),
     )
 
 
@@ -366,7 +399,7 @@ async def answer(req: AnswerRequest) -> AnswerResponse:
         start = time.perf_counter()
         standalone = await _condense(rt, req)
         hits = await run_in_threadpool(
-            rt.retriever(req.mode).retrieve, standalone, rt.settings.top_k, rt.config
+            rt.retriever(req.mode).retrieve, standalone, rt.settings.answer_k, rt.config
         )
         res = await run_in_threadpool(
             generate,
@@ -409,7 +442,7 @@ async def answer_stream(req: AnswerRequest) -> StreamingResponse:
             standalone = await _condense(rt, req)
             yield _sse("status", {"stage": "retrieving", "standalone_question": standalone})
             hits = await run_in_threadpool(
-                rt.retriever(req.mode).retrieve, standalone, rt.settings.top_k, rt.config
+                rt.retriever(req.mode).retrieve, standalone, rt.settings.answer_k, rt.config
             )
             yield _sse("citations_candidates", {"results": [r.model_dump() for r in _items(hits)]})
             yield _sse("status", {"stage": "generating"})

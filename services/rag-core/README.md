@@ -55,6 +55,33 @@ Gold sections are matched on `law|section`; use `--ignore-law` to match section 
 between datasets). The NitiBench field names are detected defensively; a clear error lists available columns.
 `eval/run_e2e_eval.py` is a stub (Ragas faithfulness, `--group eval`).
 
+## Experiments
+Goal: raise retrieval accuracy without tuning on the NitiBench test set.
+
+- **Dev set**: `airesearch/WangchanX-Legal-ThaiCCL-RAG`, **train split only** (its `test` split likely overlaps
+  NitiBench-CCL, so it is never loaded). Gold = `section_key(law_title, section)` from `positive_contexts`.
+  Rows are sampled with a seed (default 1000 / seed 13); rows whose gold is not in the corpus are dropped and counted
+  (law titles are matched exactly, then on a normalised title: spaces, Thai digits, `พ.ศ.` variants). Questions that
+  duplicate a NitiBench-CCL question (normalised exact match or char 3-gram Jaccard >= 0.8) are removed; only the
+  NitiBench question *texts* are read for that check. `run_experiments` refuses to run on NitiBench.
+- **Knobs** (all off by default; production behaviour is unchanged): `hybrid_weights`, `candidate_k`, `rrf_c`,
+  `bm25_tokenizer` (`newmm|newmm_clean`), `query_expansion` (`none|multi|hyde`, gpt-4o-mini, cached per question),
+  `reranker` (`noop|cross_encoder|llm`; `rerank_top_n`=20), and `answer_top_k` (sections given to the answer LLM,
+  default `top_k`; with 8 sections consider raising `max_context_chars`). Each is a `Settings` field (env var) and a
+  per-call override via `Runtime.retriever(mode, overrides)`.
+- **Run on the dev set** (prints the estimated USD cost first, one `EVAL_EXPERIMENT_RESULT {json}` per config, then a
+  ranking table by recall@5 then MRR and an `EVAL_EXPERIMENT_SUMMARY` line):
+  ```bash
+  uv run python -m eval.run_experiments --dev-size 1000 --workers 8
+  uv run python -m eval.run_experiments --configs '[{"hybrid_weights":[0.4,0.6],"candidate_k":40}]'
+  ```
+  Every config is logged, including worse ones, and appended to `eval/reports/experiment-log.jsonl` with the git
+  commit (`RAILWAY_GIT_COMMIT_SHA`), config, dataset/split/n and all metrics.
+- **Promote a winner**: pick the best dev config, run it once on NitiBench with the same code path
+  (`uv run python -m eval.run_suite --e2e 100 --config '<json>'`; the full run asserts the CCL split has 3729 rows),
+  and only if it also beats the baseline there set the matching env vars (e.g. `HYBRID_WEIGHTS`, `CANDIDATE_K`,
+  `QUERY_EXPANSION`, `RERANKER=llm`, `ANSWER_TOP_K`). Never iterate on NitiBench results.
+
 ## Dev
 ```bash
 uv run ruff check . && uv run ruff format --check . && uv run pytest -q   # no network or keys needed

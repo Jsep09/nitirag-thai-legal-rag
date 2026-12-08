@@ -21,3 +21,15 @@ def test_bm25_ranks_matching_doc_first_with_score():
     out = r.invoke("ลักทรัพย์")
     assert out[0].metadata["section"] == "2"
     assert out[0].metadata["score"] > out[1].metadata["score"]
+
+
+def test_clean_tokenize_variant():
+    from rag_core.retrieval.tokenize import clean_tokenize, get_tokenizer
+
+    assert get_tokenizer("newmm_clean") is clean_tokenize
+    toks = clean_tokenize("ตาม มาตรา ๔๒๐ (ABC) , -- ฟ้อง!")
+    assert "มาตรา420" in toks  # Thai digits normalised, kept as one token
+    assert "abc" in toks  # Latin lowercased
+    assert not any(t.strip() == "" or all(not c.isalnum() for c in t) for t in toks)
+    assert clean_tokenize("มาตรา 420") == clean_tokenize("มาตรา๔๒๐") == ["มาตรา420"]
+    assert clean_tokenize("มาตรา 1/1")[0] == "มาตรา1/1"

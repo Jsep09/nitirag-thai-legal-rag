@@ -14,6 +14,7 @@ from langchain_core.vectorstores import VectorStore
 
 from rag_core.config import Settings
 from rag_core.retrieval.bm25 import build_bm25
+from rag_core.retrieval.expansion import QueryExpander, rrf_fuse
 from rag_core.retrieval.rerank import NoOpReranker, Reranker
 
 Mode = Literal["dense", "bm25", "hybrid", "hybrid_rerank"]
@@ -50,13 +51,37 @@ class _DenseRetriever(BaseRetriever):
 
 
 class _Pipeline:
-    def __init__(self, base: BaseRetriever, reranker: Reranker, *, rank_scores: bool) -> None:
+    def __init__(
+        self,
+        base: BaseRetriever,
+        reranker: Reranker,
+        *,
+        rank_scores: bool,
+        expander: QueryExpander | None = None,
+        dense: BaseRetriever | None = None,
+        rrf_c: int = 60,
+    ) -> None:
         self._base = base
         self._reranker = reranker
-        self._rank_scores = rank_scores
+        self._expander = expander
+        self._dense = dense  # dense-only side, used for the HyDE passage
+        self._rrf_c = rrf_c
+        self._rank_scores = rank_scores or expander is not None
+
+    def _candidates(self, query: str, config: Any) -> Sequence[Document]:
+        docs: Sequence[Document] = self._base.invoke(query, config=config)
+        if self._expander is None:
+            return docs
+        extra = self._expander.expand(query, config)
+        if self._expander.kind == "multi":
+            lists = [docs] + [self._base.invoke(q, config=config) for q in extra]
+        else:  # hyde: the passage is embedded for the dense side only
+            target = self._dense if self._dense is not None else self._base
+            lists = [docs] + [target.invoke(q, config=config) for q in extra]
+        return rrf_fuse(lists, c=self._rrf_c)
 
     def retrieve(self, query: str, top_k: int, config: Any = None) -> list[Hit]:
-        docs: Sequence[Document] = self._base.invoke(query, config=config)
+        docs = self._candidates(query, config)
         if self._rank_scores:  # sub-retriever scores are not comparable after fusion
             docs = [
                 d.model_copy(
@@ -84,10 +109,24 @@ def build_retriever(
     corpus: list[Document] | None = None,
     vectorstore: VectorStore | None = None,
     reranker: Reranker | None = None,
+    expander: QueryExpander | None = None,
+    bm25_cache: dict[str, Any] | None = None,
 ) -> Retriever:
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}; expected one of {MODES}")
     k = settings.candidate_k
+    if settings.query_expansion != "none" and expander is None:
+        raise RuntimeError("query_expansion needs a QueryExpander")
+    if expander is not None and settings.query_expansion == "none":
+        expander = None
+
+    def bm25() -> Any:
+        # Tokenising the whole corpus is the slow part: share it across k / weights variants.
+        cache = bm25_cache if bm25_cache is not None else {}
+        tok = settings.bm25_tokenizer
+        if tok not in cache:
+            cache[tok] = build_bm25(need_corpus(), k, tok)
+        return cache[tok].model_copy(update={"k": k})
 
     def need_corpus() -> list[Document]:
         if not corpus:
@@ -100,16 +139,28 @@ def build_retriever(
         return vectorstore
 
     if mode == "dense":
+        dense = _DenseRetriever(store=need_store(), k=k)
         return _Pipeline(
-            _DenseRetriever(store=need_store(), k=k), NoOpReranker(), rank_scores=False
+            dense,
+            NoOpReranker(),
+            rank_scores=False,
+            expander=expander,
+            dense=dense,
+            rrf_c=settings.rrf_c,
         )
     if mode == "bm25":
-        return _Pipeline(build_bm25(need_corpus(), k), NoOpReranker(), rank_scores=False)
+        return _Pipeline(
+            bm25(), NoOpReranker(), rank_scores=False, expander=expander, rrf_c=settings.rrf_c
+        )
 
+    dense = _DenseRetriever(store=need_store(), k=k)
     ensemble = EnsembleRetriever(
-        retrievers=[_DenseRetriever(store=need_store(), k=k), build_bm25(need_corpus(), k)],
+        retrievers=[dense, bm25()],
         weights=list(settings.weights),
+        c=settings.rrf_c,
         id_key="uid",
     )
     rr = (reranker or NoOpReranker()) if mode == "hybrid_rerank" else NoOpReranker()
-    return _Pipeline(ensemble, rr, rank_scores=True)
+    return _Pipeline(
+        ensemble, rr, rank_scores=True, expander=expander, dense=dense, rrf_c=settings.rrf_c
+    )
