@@ -12,6 +12,7 @@ import {
   DialogTitle,
   Fab,
   IconButton,
+  Paper,
   Stack,
   Tab,
   Tabs,
@@ -22,6 +23,7 @@ import {
 import SendIcon from '@mui/icons-material/Send';
 import StopIcon from '@mui/icons-material/Stop';
 import AddCommentIcon from '@mui/icons-material/AddComment';
+import GavelIcon from '@mui/icons-material/Gavel';
 import { askStream } from './api';
 import { AssistantBubble, UserBubble } from './components/MessageBubble';
 import { buildHistory, capMessages, loadMessages, saveMessages, type ChatMessage } from './chat/model';
@@ -30,10 +32,29 @@ const AccuracyPage = lazy(() => import('./pages/AccuracyPage'));
 const tabFromHash = () => (window.location.hash.startsWith('#/accuracy') ? 'accuracy' : 'chat');
 
 const MAX = 1000;
-const EXAMPLES = [
-  'ห้างหุ้นส่วนสามัญจดทะเบียนต้องมีผู้ถือหุ้นขั้นต่ำกี่คน',
-  'บริษัทจำกัดต้องมีผู้เริ่มก่อการอย่างน้อยกี่คน',
-  'หุ้นส่วนผู้จัดการในห้างหุ้นส่วนจำกัดมีความรับผิดอย่างไร',
+// Suggested starters, grouped by topic. Clicking one sends it straight away.
+const SUGGESTIONS: { topic: string; questions: string[] }[] = [
+  {
+    topic: 'ห้างหุ้นส่วน',
+    questions: [
+      'หุ้นส่วนผู้จัดการในห้างหุ้นส่วนจำกัดต้องรับผิดในหนี้ของห้างอย่างไร',
+      'หุ้นส่วนจำพวกจำกัดความรับผิดเอาชื่อตัวเองไประคนเป็นชื่อห้างได้ไหม',
+    ],
+  },
+  {
+    topic: 'บริษัท',
+    questions: [
+      'ผู้ถือหุ้นบริษัทจำกัดต้องรับผิดในหนี้ของบริษัทแค่ไหน',
+      'บริษัทมหาชนจำกัดต้องมีผู้เริ่มจัดตั้งอย่างน้อยกี่คน',
+    ],
+  },
+  {
+    topic: 'สัญญาและนายหน้า',
+    questions: [
+      'นายหน้ามีอำนาจรับชำระหนี้แทนคู่สัญญาหรือไม่',
+      'นายหน้าจะได้ค่าบำเหน็จเมื่อไร',
+    ],
+  },
 ];
 
 export default function App() {
@@ -217,28 +238,48 @@ export default function App() {
         sx={{ flex: 1, minHeight: 0, display: tab === 'chat' ? 'flex' : 'none', flexDirection: 'column', position: 'relative' }}
       >
         <Box ref={threadRef} onScroll={onThreadScroll} role="log" aria-label="บทสนทนา" sx={{ flex: 1, minHeight: 0, overflowY: 'auto', py: 2 }}>
-          <Container maxWidth="md">
+          <Container maxWidth="md" sx={{ height: messages.length === 0 ? '100%' : undefined }}>
             {messages.length === 0 ? (
-              <Box sx={{ textAlign: 'center', py: { xs: 3, sm: 6 } }}>
-                <Typography variant="h6" component="h2" gutterBottom>
-                  ถามเรื่องกฎหมายห้างหุ้นส่วนและบริษัทได้เลย
-                </Typography>
-                <Typography color="text.secondary" sx={{ mb: 2 }}>
-                  ตอบจากมาตราในคลังกฎหมายพร้อมอ้างอิง และถามต่อเนื่องได้ เช่น “แล้วถ้าเป็นห้างหุ้นส่วนจำกัดล่ะ”
-                </Typography>
-                <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1, justifyContent: 'center' }} aria-label="ตัวอย่างคำถาม">
-                  {EXAMPLES.map((ex) => (
-                    <Chip
-                      key={ex}
-                      label={ex}
-                      variant="outlined"
-                      onClick={() => {
-                        setQuestion(ex);
-                        inputRef.current?.focus();
-                      }}
-                    />
-                  ))}
-                </Stack>
+              <Box sx={{ minHeight: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', py: { xs: 2, sm: 4 } }}>
+                <Paper variant="outlined" sx={{ p: { xs: 2.5, sm: 4 }, borderRadius: 3, maxWidth: 640, width: '100%' }}>
+                  <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 1.5 }}>
+                    <GavelIcon color="primary" />
+                    <Typography variant="h6" component="h2">
+                      ผู้ช่วยตอบคำถามกฎหมายธุรกิจไทย
+                    </Typography>
+                  </Stack>
+                  <Typography sx={{ mb: 1 }}>
+                    ถามเรื่อง<b>ห้างหุ้นส่วน บริษัท และกฎหมายพาณิชย์</b>เป็นภาษาไทยได้เลย ระบบจะค้นจากคลังกฎหมาย 35 ฉบับ
+                    (5,127 มาตรา) แล้วตอบพร้อม<b>บอกเลขมาตราที่ใช้อ้างอิง</b> ให้กดดูตัวบทได้ทุกครั้ง
+                  </Typography>
+                  <Typography color="text.secondary" variant="body2" sx={{ mb: 2.5 }}>
+                    คุยต่อเนื่องได้ เช่น ถามต่อว่า “แล้วถ้าเป็นบริษัทมหาชนล่ะ” ถ้าในคลังไม่มีมาตราที่ตอบได้ ระบบจะบอกตรง ๆ
+                    ว่าไม่พบ แทนการเดา · เป็นเดโม ไม่ใช่คำปรึกษาทางกฎหมาย
+                  </Typography>
+                  <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                    ไม่รู้จะเริ่มถามอะไร? ลองกดคำถามด้านล่าง
+                  </Typography>
+                  <Stack spacing={1.5} aria-label="คำถามแนะนำ">
+                    {SUGGESTIONS.map((g) => (
+                      <Box key={g.topic}>
+                        <Typography variant="caption" color="text.secondary">
+                          {g.topic}
+                        </Typography>
+                        <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1, mt: 0.5 }}>
+                          {g.questions.map((q) => (
+                            <Chip
+                              key={q}
+                              label={q}
+                              variant="outlined"
+                              onClick={() => submit(q)}
+                              sx={{ height: 'auto', py: 0.75, '& .MuiChip-label': { whiteSpace: 'normal' } }}
+                            />
+                          ))}
+                        </Stack>
+                      </Box>
+                    ))}
+                  </Stack>
+                </Paper>
               </Box>
             ) : (
               messages.map((m, i) =>
@@ -281,7 +322,6 @@ export default function App() {
           <Container maxWidth="md" sx={{ py: 1 }}>
             <TextField
               id="q"
-              placeholder="พิมพ์คำถามเกี่ยวกับกฎหมายบริษัทหรือห้างหุ้นส่วน (Enter ส่ง, Shift+Enter ขึ้นบรรทัดใหม่)"
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={onKeyDown}

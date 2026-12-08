@@ -120,8 +120,21 @@ describe('multi-turn chat', () => {
     await user.click(screen.getByRole('button', { name: 'แชทใหม่' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'ล้างและเริ่มใหม่' }));
     expect(screen.queryByText('คำตอบ')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('ตัวอย่างคำถาม')).toBeInTheDocument();
+    expect(screen.getByLabelText('คำถามแนะนำ')).toBeInTheDocument();
     expect(sessionStorage.getItem('nitirag.chat.v1')).toBeNull();
+  });
+
+  it('welcome card explains the bot and a suggestion sends immediately', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => sse(['result', result('ตอบแล้ว')]));
+    const user = userEvent.setup();
+    render(<App />);
+    expect(screen.getByRole('heading', { name: 'ผู้ช่วยตอบคำถามกฎหมายธุรกิจไทย' })).toBeInTheDocument();
+    expect(box()).not.toHaveAttribute('placeholder');
+    await user.click(screen.getByText('นายหน้ามีอำนาจรับชำระหนี้แทนคู่สัญญาหรือไม่'));
+    await screen.findByText('ตอบแล้ว');
+    const body = JSON.parse(String((spy.mock.calls[0][1] as RequestInit).body));
+    expect(body.question).toBe('นายหน้ามีอำนาจรับชำระหนี้แทนคู่สัญญาหรือไม่');
+    expect(screen.queryByLabelText('คำถามแนะนำ')).not.toBeInTheDocument();
   });
 
   it('restores the conversation from sessionStorage', () => {
