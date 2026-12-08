@@ -6,7 +6,8 @@ The main asset to protect is the **OpenAI API key** (leak = someone else spends 
 
 | Place | Holds the key? | Why |
 | --- | --- | --- |
-| `services/rag-core` env on Railway | **Yes — the only place** | Only service that calls OpenAI |
+| `services/rag-core` env on Railway | **Yes — the only place it is set** | Only service that serves OpenAI calls |
+| `eval-runner` on Railway | References rag-core's variable (`${{rag-core.OPENAI_API_KEY}}`), never a copy | Private run-once evaluation job; no public domain; delete it when not evaluating if you prefer |
 | `apps/gateway` | No — refuses to start if any `OPENAI_*` var is set | Public-facing; must never hold it |
 | `apps/web` (Vercel) | No — `VITE_*` vars are bundled into public JS; a post-build check fails the build if a key-like string appears | Anything in the browser is public |
 | Git repo | No — `.env` is gitignored, gitleaks runs in CI and as a pre-commit hook | Public repo |

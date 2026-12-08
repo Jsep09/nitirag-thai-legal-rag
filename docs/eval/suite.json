@@ -1,0 +1,105 @@
+{
+  "dataset": "VISAI-AI/nitibench (ccl)",
+  "timestamp": "2026-12-08T08:22:05Z",
+  "embedding_model": "text-embedding-3-large",
+  "retrieval": [
+    {
+      "mode": "dense",
+      "n": 3729,
+      "metrics": {
+        "mrr": 0.5683,
+        "hit@1": 0.4661,
+        "recall@1": 0.4661,
+        "precision@1": 0.4661,
+        "ndcg@1": 0.4661,
+        "hit@3": 0.635,
+        "recall@3": 0.635,
+        "precision@3": 0.2117,
+        "ndcg@3": 0.5653,
+        "hit@5": 0.7069,
+        "recall@5": 0.7069,
+        "precision@5": 0.1414,
+        "ndcg@5": 0.5948,
+        "hit@10": 0.7863,
+        "recall@10": 0.7863,
+        "precision@10": 0.0786,
+        "ndcg@10": 0.6207
+      },
+      "latency_ms": {
+        "p50": 268.3,
+        "p95": 365.2
+      }
+    },
+    {
+      "mode": "bm25",
+      "n": 3729,
+      "metrics": {
+        "mrr": 0.64,
+        "hit@1": 0.5554,
+        "recall@1": 0.5554,
+        "precision@1": 0.5554,
+        "ndcg@1": 0.5554,
+        "hit@3": 0.7005,
+        "recall@3": 0.7005,
+        "precision@3": 0.2335,
+        "ndcg@3": 0.6412,
+        "hit@5": 0.7517,
+        "recall@5": 0.7517,
+        "precision@5": 0.1503,
+        "ndcg@5": 0.6623,
+        "hit@10": 0.8075,
+        "recall@10": 0.8075,
+        "precision@10": 0.0807,
+        "ndcg@10": 0.6806
+      },
+      "latency_ms": {
+        "p50": 388.0,
+        "p95": 978.5
+      }
+    },
+    {
+      "mode": "hybrid",
+      "n": 3729,
+      "metrics": {
+        "mrr": 0.6675,
+        "hit@1": 0.5666,
+        "recall@1": 0.5666,
+        "precision@1": 0.5666,
+        "ndcg@1": 0.5666,
+        "hit@3": 0.7428,
+        "recall@3": 0.7428,
+        "precision@3": 0.2476,
+        "ndcg@3": 0.67,
+        "hit@5": 0.8024,
+        "recall@5": 0.8024,
+        "precision@5": 0.1605,
+        "ndcg@5": 0.6946,
+        "hit@10": 0.8689,
+        "recall@10": 0.8689,
+        "precision@10": 0.0869,
+        "ndcg@10": 0.7162
+      },
+      "latency_ms": {
+        "p50": 487.8,
+        "p95": 997.6
+      }
+    }
+  ],
+  "e2e": {
+    "mode": "hybrid",
+    "n": 100,
+    "metrics": {
+      "citation_precision": 0.6533,
+      "citation_recall": 0.67,
+      "citation_f1": 0.6583,
+      "answerable_rate": 0.89,
+      "dropped_citation_rate": 0.03
+    },
+    "latency_ms": {
+      "p50": 2862.9,
+      "p95": 5398.6
+    },
+    "cost_usd_per_query": 0.000285,
+    "model": "gpt-4o-mini"
+  }
+}

@@ -104,6 +104,7 @@ def quality_chart(rep: dict, t: dict[str, Any]) -> plt.Figure:
 def recall_chart(rep: dict, t: dict[str, Any]) -> plt.Figure:
     ks = [1, 3, 5, 10]
     fig, ax = _fig(t)
+    ends: list[tuple[float, str]] = []
     for i, run in enumerate(rep["retrieval"]):
         ys = [run["metrics"][f"recall@{k}"] for k in ks]
         ax.plot(
@@ -116,11 +117,17 @@ def recall_chart(rep: dict, t: dict[str, Any]) -> plt.Figure:
             markeredgecolor=t["surface"],
             markeredgewidth=2,
         )
+        ends.append((ys[-1], f"{MODE_LABEL.get(run['mode'], run['mode'])}  {ys[-1]:.2f}"))
+    # Dodge end labels so close values don't overlap (min gap in data units).
+    placed: list[float] = []
+    for y, label in sorted(ends):
+        y_lab = max(y, placed[-1] + 0.05) if placed else y
+        placed.append(y_lab)
         ax.annotate(
-            f"{MODE_LABEL.get(run['mode'], run['mode'])}  {ys[-1]:.2f}",
-            (ks[-1], ys[-1]),
-            xytext=(8, 0),
-            textcoords="offset points",
+            label,
+            (ks[-1], y),
+            xytext=(ks[-1] + 0.4, y_lab),
+            textcoords="data",
             va="center",
             fontsize=9.5,
             color=t["text"],
