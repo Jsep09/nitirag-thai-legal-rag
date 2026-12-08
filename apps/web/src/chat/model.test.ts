@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { buildHistory, capMessages, loadMessages, saveMessages, STORAGE_KEY, type ChatMessage } from './model';
+import {
+  buildHistory,
+  capMessages,
+  CONVERSATIONS_KEY,
+  loadConversations,
+  loadMessages,
+  MAX_CONVERSATIONS,
+  normalizeConversations,
+  saveConversations,
+  saveMessages,
+  STORAGE_KEY,
+  titleFromMessages,
+  type ChatMessage,
+  type Conversation,
+} from './model';
 
 const res = (answer: string) => ({ answer, is_answerable: true, citations: [{ law: 'x', section: '1', text: 't' }], dropped_citations: [], latency_ms: 1, model: 'm' });
 function turns(n: number, qLen = 5, aLen = 5): ChatMessage[] {
@@ -50,5 +64,36 @@ describe('storage', () => {
     expect(loadMessages()[1].status).toBe('stopped');
     sessionStorage.setItem(STORAGE_KEY, '{bad');
     expect(loadMessages()).toEqual([]);
+  });
+});
+
+describe('conversation store', () => {
+  const conv = (i: number, n = 2): Conversation => ({ id: `c${i}`, title: `t${i}`, createdAt: i, updatedAt: i, messages: turns(n / 2) });
+  it('caps at 30 conversations dropping the oldest, newest first; caps messages at 50', () => {
+    const list = normalizeConversations([...Array(35)].map((_, i) => conv(i)).concat({ ...conv(99), messages: turns(40) }));
+    expect(list).toHaveLength(MAX_CONVERSATIONS);
+    expect(list[0].id).toBe('c99');
+    expect(list[0].messages.length).toBeLessThanOrEqual(50);
+    expect(list.some((c) => c.id === 'c0')).toBe(false);
+  });
+  it('round-trips through localStorage and survives bad JSON', () => {
+    saveConversations([conv(1)]);
+    expect(loadConversations().list.map((c) => c.id)).toEqual(['c1']);
+    localStorage.setItem(CONVERSATIONS_KEY, '{bad');
+    expect(loadConversations().list).toEqual([]);
+  });
+  it('migrates the old sessionStorage chat exactly once', () => {
+    saveMessages(turns(1));
+    const first = loadConversations();
+    expect(first.list).toHaveLength(1);
+    expect(first.migratedId).toBe(first.list[0].id);
+    expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+    const second = loadConversations();
+    expect(second.list).toHaveLength(1);
+    expect(second.migratedId).toBeUndefined();
+  });
+  it('titles are the first user question, truncated', () => {
+    expect(titleFromMessages([{ id: 1, role: 'user', text: 'ก'.repeat(100) }])).toHaveLength(61);
+    expect(titleFromMessages([])).toBe('แชทใหม่');
   });
 });

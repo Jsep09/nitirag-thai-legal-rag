@@ -1,37 +1,45 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
-  AppBar,
   Box,
-  Button,
   Chip,
-  Container,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogContentText,
-  DialogTitle,
+  Drawer,
   Fab,
   IconButton,
+  InputBase,
   Paper,
   Stack,
-  Tab,
-  Tabs,
-  TextField,
-  Toolbar,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from '@mui/material';
-import SendIcon from '@mui/icons-material/Send';
+import SendIcon from '@mui/icons-material/ArrowUpward';
 import StopIcon from '@mui/icons-material/Stop';
-import AddCommentIcon from '@mui/icons-material/AddComment';
 import GavelIcon from '@mui/icons-material/Gavel';
+import MenuIcon from '@mui/icons-material/Menu';
 import { askStream } from './api';
 import { AssistantBubble, UserBubble } from './components/MessageBubble';
-import { buildHistory, capMessages, loadMessages, saveMessages, type ChatMessage } from './chat/model';
+import SidebarContent, { SIDEBAR_WIDTH } from './components/Sidebar';
+import {
+  buildHistory,
+  capMessages,
+  loadActiveId,
+  loadConversations,
+  newConversationId,
+  normalizeConversations,
+  saveActiveId,
+  saveConversations,
+  titleFromMessages,
+  type ChatMessage,
+  type Conversation,
+} from './chat/model';
 
 const AccuracyPage = lazy(() => import('./pages/AccuracyPage'));
-const tabFromHash = () => (window.location.hash.startsWith('#/accuracy') ? 'accuracy' : 'chat');
+const pageFromHash = () => (window.location.hash.startsWith('#/accuracy') ? 'accuracy' : 'chat');
 
 const MAX = 1000;
+const COUNTER_FROM = 800;
+const COLUMN_SX = { maxWidth: 768, width: '100%', mx: 'auto', px: { xs: 2, sm: 3 } } as const;
+
 // Suggested starters, grouped by topic. Clicking one sends it straight away.
 const SUGGESTIONS: { topic: string; questions: string[] }[] = [
   {
@@ -57,18 +65,41 @@ const SUGGESTIONS: { topic: string; questions: string[] }[] = [
   },
 ];
 
+function initState() {
+  const { list, migratedId } = loadConversations();
+  const saved = loadActiveId();
+  const id = migratedId ?? (saved && list.some((c) => c.id === saved) ? saved : null);
+  const conv = id ? list.find((c) => c.id === id) : undefined;
+  return { list, activeId: conv?.id ?? newConversationId(), messages: conv?.messages ?? [] };
+}
+
 export default function App() {
-  const [tab, setTab] = useState<'chat' | 'accuracy'>(tabFromHash);
+  const theme = useTheme();
+  const isDesktop = useMediaQuery(theme.breakpoints.up('md'), { noSsr: true });
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const [page, setPage] = useState<'chat' | 'accuracy'>(pageFromHash);
   useEffect(() => {
-    const on = () => setTab(tabFromHash());
+    const on = () => setPage(pageFromHash());
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
 
-  const [messages, setMessagesState] = useState<ChatMessage[]>(loadMessages);
+  const init = useMemo(initState, []);
+  const [conversations, setConversations] = useState<Conversation[]>(init.list);
+  const [activeId, setActiveIdState] = useState(init.activeId);
+  const activeIdRef = useRef(init.activeId);
+  const [messages, setMessagesState] = useState<ChatMessage[]>(init.messages);
   const messagesRef = useRef(messages);
+  const dirtyRef = useRef(false);
+
+  const setActiveId = useCallback((id: string) => {
+    activeIdRef.current = id;
+    setActiveIdState(id);
+  }, []);
   const setMessages = useCallback((fn: (m: ChatMessage[]) => ChatMessage[]) => {
     messagesRef.current = fn(messagesRef.current);
+    dirtyRef.current = true;
     setMessagesState(messagesRef.current);
   }, []);
   const patch = useCallback(
@@ -77,22 +108,49 @@ export default function App() {
     [setMessages],
   );
 
+  const conversationsRef = useRef(conversations);
+  const applyConversations = useCallback((list: Conversation[]) => {
+    conversationsRef.current = list;
+    setConversations(list);
+    saveConversations(list);
+  }, []);
+  /** Writes (or removes, when empty) one conversation in the store. */
+  const commit = useCallback(
+    (id: string, msgs: ChatMessage[]) => {
+      const rest = conversationsRef.current.filter((c) => c.id !== id);
+      if (msgs.length === 0) return applyConversations(rest);
+      const prev = conversationsRef.current.find((c) => c.id === id);
+      const now = Date.now();
+      const conv: Conversation = {
+        id,
+        title: titleFromMessages(msgs),
+        createdAt: prev?.createdAt ?? now,
+        updatedAt: now,
+        messages: capMessages(msgs),
+      };
+      applyConversations(normalizeConversations([conv, ...rest]));
+    },
+    [applyConversations],
+  );
+
   const [question, setQuestion] = useState('');
-  const [confirmNew, setConfirmNew] = useState(false);
   const [showJump, setShowJump] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const idRef = useRef(messages.reduce((n, m) => Math.max(n, m.id), 0));
   const threadRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const loading = messages.some((m) => m.status === 'streaming');
   const tooLong = question.length > MAX;
 
-  // Persist (never while a reply is mid-stream: partial text is not kept).
+  useEffect(() => saveActiveId(activeId), [activeId]);
+
+  // Persist after real changes (never while a reply is mid-stream: partial text is not kept).
   useEffect(() => {
-    if (!loading) saveMessages(messages);
-  }, [messages, loading]);
+    if (loading || !dirtyRef.current) return;
+    dirtyRef.current = false;
+    commit(activeIdRef.current, messages);
+  }, [messages, loading, commit]);
 
   // Auto-scroll to the newest content unless the user scrolled up.
   useEffect(() => {
@@ -100,7 +158,7 @@ export default function App() {
     if (!el) return;
     if (stickRef.current) el.scrollTop = el.scrollHeight;
     else if (loading) setShowJump(true);
-  }, [messages, loading, tab]);
+  }, [messages, loading, page]);
 
   function onThreadScroll() {
     const el = threadRef.current;
@@ -118,6 +176,9 @@ export default function App() {
   }
 
   async function run(assistantId: number, q: string, history: ReturnType<typeof buildHistory>) {
+    const convId = activeIdRef.current;
+    // After switching/deleting a conversation, late events of the old stream must not touch the new one.
+    const live = () => activeIdRef.current === convId;
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     patch(assistantId, {
@@ -132,13 +193,16 @@ export default function App() {
       const data = await askStream(q, {
         history,
         signal: ctrl.signal,
-        onStatus: (stage, p) =>
-          patch(assistantId, p.standalone_question ? { stage, standalone: p.standalone_question } : { stage }),
-        onToken: (d) =>
-          setMessages((ms) => ms.map((m) => (m.id === assistantId ? { ...m, text: m.text + d } : m))),
+        onStatus: (stage, p) => {
+          if (live()) patch(assistantId, p.standalone_question ? { stage, standalone: p.standalone_question } : { stage });
+        },
+        onToken: (d) => {
+          if (live()) setMessages((ms) => ms.map((m) => (m.id === assistantId ? { ...m, text: m.text + d } : m)));
+        },
       });
-      patch(assistantId, { status: 'done', stage: undefined, data, text: data.answer });
+      if (live()) patch(assistantId, { status: 'done', stage: undefined, data, text: data.answer });
     } catch (e) {
+      if (!live()) return;
       if (ctrl.signal.aborted) patch(assistantId, { status: 'stopped', stage: undefined });
       else
         patch(assistantId, {
@@ -147,7 +211,7 @@ export default function App() {
           error: e instanceof Error ? e.message : 'เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ',
         });
     } finally {
-      abortRef.current = null;
+      if (abortRef.current === ctrl) abortRef.current = null;
     }
   }
 
@@ -172,13 +236,61 @@ export default function App() {
     void run(assistantId, u.text, history);
   }
 
-  function newChat() {
+  /** Leaves the current conversation (aborting any stream, keeping partial text as "stopped") and loads another. */
+  function loadConversation(id: string, msgs: ChatMessage[], opts: { saveCurrent: boolean }) {
+    const wasStreaming = messagesRef.current.some((m) => m.status === 'streaming');
+    if (opts.saveCurrent && messagesRef.current.length > 0) {
+      const settled = messagesRef.current.map((m) =>
+        m.status === 'streaming' ? { ...m, status: 'stopped' as const, stage: undefined } : m,
+      );
+      if (wasStreaming || dirtyRef.current) commit(activeIdRef.current, settled);
+    }
+    dirtyRef.current = false;
+    // Switch first so that the aborted stream's late events are ignored (see `live` in run).
+    setActiveId(id);
     abortRef.current?.abort();
-    setMessages(() => []);
+    messagesRef.current = msgs;
+    setMessagesState(msgs);
+    idRef.current = msgs.reduce((n, m) => Math.max(n, m.id), 0);
     setQuestion('');
     setShowJump(false);
     stickRef.current = true;
-    setConfirmNew(false);
+  }
+
+  function goChat() {
+    if (window.location.hash !== '#/') window.location.hash = '#/';
+    setPage('chat');
+    setDrawerOpen(false);
+  }
+
+  function newChat() {
+    if (messagesRef.current.length > 0) loadConversation(newConversationId(), [], { saveCurrent: true });
+    goChat();
+  }
+
+  function selectConversation(id: string) {
+    if (id !== activeIdRef.current) {
+      const conv = conversationsRef.current.find((c) => c.id === id);
+      if (conv) loadConversation(id, conv.messages, { saveCurrent: true });
+    }
+    goChat();
+  }
+
+  function openAccuracy() {
+    window.location.hash = '#/accuracy';
+    setPage('accuracy');
+    setDrawerOpen(false);
+  }
+
+  function deleteConversation(id: string) {
+    if (id === activeIdRef.current) loadConversation(newConversationId(), [], { saveCurrent: false });
+    applyConversations(conversationsRef.current.filter((c) => c.id !== id));
+  }
+
+  function clearAll() {
+    loadConversation(newConversationId(), [], { saveCurrent: false });
+    applyConversations([]);
+    goChat();
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -188,183 +300,193 @@ export default function App() {
     }
   }
 
-  return (
-    <Box sx={{ height: '100dvh', display: 'flex', flexDirection: 'column' }}>
-      <AppBar position="static" color="default" elevation={0} sx={{ borderBottom: 1, borderColor: 'divider' }}>
-        <Toolbar variant="dense" sx={{ alignItems: 'flex-start', py: 1, gap: 1 }}>
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography variant="h6" component="h1" sx={{ fontSize: { xs: '1rem', sm: '1.25rem' } }}>
-              NitiRAG — ถามตอบกฎหมายไทยพร้อมอ้างอิงมาตรา
-            </Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-              ไม่ใช่คำปรึกษาทางกฎหมาย — เดโมจากคลังกฎหมายธุรกิจและพาณิชย์ไทย (ห้างหุ้นส่วน/บริษัท)
-            </Typography>
-          </Box>
-          {tab === 'chat' && (
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<AddCommentIcon />}
-              onClick={() => (messages.length ? setConfirmNew(true) : newChat())}
-              sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}
-            >
-              แชทใหม่
-            </Button>
-          )}
-        </Toolbar>
-        <Tabs
-          value={tab}
-          onChange={(_, v: 'chat' | 'accuracy') => {
-            window.location.hash = v === 'accuracy' ? '#/accuracy' : '#/';
-            setTab(v);
-          }}
-          sx={{ px: 2 }}
-        >
-          <Tab value="chat" label="แชท" />
-          <Tab value="accuracy" label="ความแม่นยำ" />
-        </Tabs>
-      </AppBar>
+  const sidebar = (
+    <SidebarContent
+      conversations={conversations}
+      activeId={activeId}
+      page={page}
+      onNewChat={newChat}
+      onSelect={selectConversation}
+      onAccuracy={openAccuracy}
+      onDelete={deleteConversation}
+      onClearAll={clearAll}
+    />
+  );
 
-      {tab === 'accuracy' && (
-        <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-          <Suspense fallback={null}>
-            <AccuracyPage />
-          </Suspense>
-        </Box>
+  return (
+    <Box sx={{ height: '100dvh', display: 'flex', bgcolor: 'background.default' }}>
+      {isDesktop ? (
+        <Drawer
+          variant="permanent"
+          sx={{ width: SIDEBAR_WIDTH, flexShrink: 0, '& .MuiDrawer-paper': { width: SIDEBAR_WIDTH, boxSizing: 'border-box' } }}
+        >
+          {sidebar}
+        </Drawer>
+      ) : (
+        <Drawer
+          variant="temporary"
+          open={drawerOpen}
+          onClose={() => setDrawerOpen(false)}
+          sx={{ '& .MuiDrawer-paper': { width: SIDEBAR_WIDTH, maxWidth: '85vw', boxSizing: 'border-box' } }}
+        >
+          {sidebar}
+        </Drawer>
       )}
 
-      <Box
-        component="main"
-        sx={{ flex: 1, minHeight: 0, display: tab === 'chat' ? 'flex' : 'none', flexDirection: 'column', position: 'relative' }}
-      >
-        <Box ref={threadRef} onScroll={onThreadScroll} role="log" aria-label="บทสนทนา" sx={{ flex: 1, minHeight: 0, overflowY: 'auto', py: 2 }}>
-          <Container maxWidth="md" sx={{ height: messages.length === 0 ? '100%' : undefined }}>
-            {messages.length === 0 ? (
-              <Box sx={{ minHeight: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', py: { xs: 2, sm: 4 } }}>
-                <Paper variant="outlined" sx={{ p: { xs: 2.5, sm: 4 }, borderRadius: 3, maxWidth: 640, width: '100%' }}>
-                  <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 1.5 }}>
-                    <GavelIcon color="primary" />
-                    <Typography variant="h6" component="h2">
-                      ผู้ช่วยตอบคำถามกฎหมายธุรกิจไทย
-                    </Typography>
-                  </Stack>
-                  <Typography sx={{ mb: 1 }}>
-                    ถามเรื่อง<b>ห้างหุ้นส่วน บริษัท และกฎหมายพาณิชย์</b>เป็นภาษาไทยได้เลย ระบบจะค้นจากคลังกฎหมาย 35 ฉบับ
-                    (5,127 มาตรา) แล้วตอบพร้อม<b>บอกเลขมาตราที่ใช้อ้างอิง</b> ให้กดดูตัวบทได้ทุกครั้ง
-                  </Typography>
-                  <Typography color="text.secondary" variant="body2" sx={{ mb: 2.5 }}>
-                    คุยต่อเนื่องได้ เช่น ถามต่อว่า “แล้วถ้าเป็นบริษัทมหาชนล่ะ” ถ้าในคลังไม่มีมาตราที่ตอบได้ ระบบจะบอกตรง ๆ
-                    ว่าไม่พบ แทนการเดา · เป็นเดโม ไม่ใช่คำปรึกษาทางกฎหมาย
-                  </Typography>
-                  <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                    ไม่รู้จะเริ่มถามอะไร? ลองกดคำถามด้านล่าง
-                  </Typography>
-                  <Stack spacing={1.5} aria-label="คำถามแนะนำ">
-                    {SUGGESTIONS.map((g) => (
-                      <Box key={g.topic}>
-                        <Typography variant="caption" color="text.secondary">
-                          {g.topic}
-                        </Typography>
-                        <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1, mt: 0.5 }}>
-                          {g.questions.map((q) => (
-                            <Chip
-                              key={q}
-                              label={q}
-                              variant="outlined"
-                              onClick={() => submit(q)}
-                              sx={{ height: 'auto', py: 0.75, '& .MuiChip-label': { whiteSpace: 'normal' } }}
-                            />
-                          ))}
-                        </Stack>
-                      </Box>
-                    ))}
-                  </Stack>
-                </Paper>
-              </Box>
-            ) : (
-              messages.map((m, i) =>
-                m.role === 'user' ? (
-                  <UserBubble key={m.id} message={m} />
-                ) : (
-                  <AssistantBubble
-                    key={m.id}
-                    message={m}
-                    userText={messages[i - 1]?.text ?? ''}
-                    onRetry={() => retry(m.id)}
-                    retryDisabled={loading}
-                  />
-                ),
-              )
-            )}
-          </Container>
-        </Box>
+      <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+        {!isDesktop && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1, height: 48, flexShrink: 0, borderBottom: 1, borderColor: 'divider' }}>
+            <IconButton aria-label="เปิดเมนู" edge="start" onClick={() => setDrawerOpen(true)}>
+              <MenuIcon />
+            </IconButton>
+            <Typography sx={{ fontWeight: 600 }}>NitiRAG</Typography>
+          </Box>
+        )}
 
-        {showJump && (
-          <Fab
-            variant="extended"
-            size="small"
-            color="primary"
-            onClick={jumpToBottom}
-            sx={{ position: 'absolute', bottom: 104, left: '50%', transform: 'translateX(-50%)' }}
-          >
-            ข้อความใหม่ ↓
-          </Fab>
+        {page === 'accuracy' && (
+          <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+            <Suspense fallback={null}>
+              <AccuracyPage />
+            </Suspense>
+          </Box>
         )}
 
         <Box
-          component="form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit(question);
-          }}
-          sx={{ borderTop: 1, borderColor: 'divider', bgcolor: 'background.paper', pb: 'env(safe-area-inset-bottom)' }}
+          component="main"
+          sx={{ flex: 1, minHeight: 0, display: page === 'chat' ? 'flex' : 'none', flexDirection: 'column', position: 'relative' }}
         >
-          <Container maxWidth="md" sx={{ py: 1 }}>
-            <TextField
-              id="q"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={onKeyDown}
-              multiline
-              minRows={1}
-              maxRows={6}
-              fullWidth
-              error={tooLong}
-              helperText={`${question.length}/${MAX}`}
-              inputRef={inputRef}
-              slotProps={{
-                htmlInput: { 'aria-label': 'คำถามของคุณ' },
-                formHelperText: { sx: { textAlign: 'right', mt: 0.5 } },
-                input: {
-                  endAdornment: loading ? (
-                    <IconButton aria-label="หยุด" color="error" onClick={() => abortRef.current?.abort()}>
-                      <StopIcon />
-                    </IconButton>
+          <Box ref={threadRef} onScroll={onThreadScroll} role="log" aria-label="บทสนทนา" sx={{ flex: 1, minHeight: 0, overflowY: 'auto', py: 2 }}>
+            <Box sx={{ ...COLUMN_SX, minHeight: messages.length === 0 ? '100%' : undefined }}>
+              {messages.length === 0 ? (
+                <Box sx={{ minHeight: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', py: { xs: 2, sm: 4 } }}>
+                  <Paper variant="outlined" sx={{ p: { xs: 2.5, sm: 4 }, borderRadius: 4, maxWidth: 640, width: '100%' }}>
+                    <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 1.5 }}>
+                      <GavelIcon color="primary" />
+                      <Typography variant="h6" component="h2">
+                        ผู้ช่วยตอบคำถามกฎหมายธุรกิจไทย
+                      </Typography>
+                    </Stack>
+                    <Typography sx={{ mb: 1 }}>
+                      ถามเรื่อง<b>ห้างหุ้นส่วน บริษัท และกฎหมายพาณิชย์</b>เป็นภาษาไทยได้เลย ระบบจะค้นจากคลังกฎหมาย 35 ฉบับ
+                      (5,127 มาตรา) แล้วตอบพร้อม<b>บอกเลขมาตราที่ใช้อ้างอิง</b> ให้กดดูตัวบทได้ทุกครั้ง
+                    </Typography>
+                    <Typography color="text.secondary" variant="body2" sx={{ mb: 2.5 }}>
+                      คุยต่อเนื่องได้ เช่น ถามต่อว่า “แล้วถ้าเป็นบริษัทมหาชนล่ะ” ถ้าในคลังไม่มีมาตราที่ตอบได้ ระบบจะบอกตรง ๆ
+                      ว่าไม่พบ แทนการเดา · เป็นเดโม ไม่ใช่คำปรึกษาทางกฎหมาย
+                    </Typography>
+                    <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                      ไม่รู้จะเริ่มถามอะไร? ลองกดคำถามด้านล่าง
+                    </Typography>
+                    <Stack spacing={1.5} aria-label="คำถามแนะนำ">
+                      {SUGGESTIONS.map((g) => (
+                        <Box key={g.topic}>
+                          <Typography variant="caption" color="text.secondary">
+                            {g.topic}
+                          </Typography>
+                          <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1, mt: 0.5 }}>
+                            {g.questions.map((q) => (
+                              <Chip
+                                key={q}
+                                label={q}
+                                variant="outlined"
+                                onClick={() => submit(q)}
+                                sx={{ height: 'auto', py: 0.75, '& .MuiChip-label': { whiteSpace: 'normal' } }}
+                              />
+                            ))}
+                          </Stack>
+                        </Box>
+                      ))}
+                    </Stack>
+                  </Paper>
+                </Box>
+              ) : (
+                messages.map((m, i) =>
+                  m.role === 'user' ? (
+                    <UserBubble key={m.id} message={m} />
                   ) : (
-                    <IconButton aria-label="ส่ง" color="primary" type="submit" disabled={!question.trim() || tooLong}>
-                      <SendIcon />
-                    </IconButton>
+                    <AssistantBubble
+                      key={m.id}
+                      message={m}
+                      userText={messages[i - 1]?.text ?? ''}
+                      onRetry={() => retry(m.id)}
+                      retryDisabled={loading}
+                    />
                   ),
-                  sx: { alignItems: 'flex-end' },
-                },
+                )
+              )}
+            </Box>
+          </Box>
+
+          {showJump && (
+            <Fab
+              variant="extended"
+              size="small"
+              color="primary"
+              onClick={jumpToBottom}
+              sx={{ position: 'absolute', bottom: 112, left: '50%', transform: 'translateX(-50%)' }}
+            >
+              ข้อความใหม่ ↓
+            </Fab>
+          )}
+
+          <Box
+            component="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit(question);
+            }}
+            sx={{ ...COLUMN_SX, pt: 1, pb: 'max(12px, env(safe-area-inset-bottom))' }}
+          >
+            <Paper
+              elevation={3}
+              sx={{
+                display: 'flex',
+                alignItems: 'flex-end',
+                gap: 1,
+                pl: 2.5,
+                pr: 1,
+                py: 1,
+                borderRadius: '24px',
+                border: 1,
+                borderColor: tooLong ? 'error.main' : 'divider',
+                '&:focus-within': { borderColor: tooLong ? 'error.main' : 'primary.main' },
               }}
-            />
-          </Container>
+            >
+              <InputBase
+                id="q"
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                onKeyDown={onKeyDown}
+                multiline
+                minRows={1}
+                maxRows={8}
+                fullWidth
+                sx={{ py: 0.75 }}
+                inputProps={{ 'aria-label': 'คำถามของคุณ' }}
+              />
+              {question.length > COUNTER_FROM && (
+                <Typography variant="caption" color={tooLong ? 'error' : 'text.secondary'} sx={{ alignSelf: 'center', whiteSpace: 'nowrap' }}>
+                  {question.length}/{MAX}
+                </Typography>
+              )}
+              {loading ? (
+                <IconButton aria-label="หยุด" color="error" onClick={() => abortRef.current?.abort()} sx={{ bgcolor: 'action.hover' }}>
+                  <StopIcon />
+                </IconButton>
+              ) : (
+                <IconButton
+                  aria-label="ส่ง"
+                  type="submit"
+                  disabled={!question.trim() || tooLong}
+                  sx={{ bgcolor: 'primary.main', color: 'primary.contrastText', '&:hover': { bgcolor: 'primary.dark' }, '&.Mui-disabled': { bgcolor: 'action.disabledBackground' } }}
+                >
+                  <SendIcon />
+                </IconButton>
+              )}
+            </Paper>
+          </Box>
         </Box>
       </Box>
-
-      <Dialog open={confirmNew} onClose={() => setConfirmNew(false)}>
-        <DialogTitle>เริ่มแชทใหม่?</DialogTitle>
-        <DialogContent>
-          <DialogContentText>บทสนทนาปัจจุบันจะถูกล้างทั้งหมด</DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setConfirmNew(false)}>ยกเลิก</Button>
-          <Button color="error" onClick={newChat}>
-            ล้างและเริ่มใหม่
-          </Button>
-        </DialogActions>
-      </Dialog>
     </Box>
   );
 }

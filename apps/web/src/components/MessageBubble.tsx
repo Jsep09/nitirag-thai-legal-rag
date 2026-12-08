@@ -23,13 +23,12 @@ export function UserBubble({ message }: { message: ChatMessage }) {
     <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 2 }}>
       <Box
         sx={{
-          maxWidth: { xs: '88%', sm: '75%' },
+          maxWidth: { xs: '88%', sm: '80%' },
           px: 2,
           py: 1,
-          borderRadius: 3,
-          borderBottomRightRadius: 4,
-          bgcolor: 'primary.main',
-          color: 'primary.contrastText',
+          borderRadius: '20px',
+          bgcolor: (t) => (t.palette.mode === 'dark' ? '#3a3938' : '#efece3'),
+          color: 'text.primary',
           whiteSpace: 'pre-wrap',
           overflowWrap: 'anywhere',
         }}
@@ -61,21 +60,15 @@ export function AssistantBubble({
   const body = data ? data.answer : message.text;
 
   return (
-    <Box sx={{ display: 'flex', gap: 1, mb: 2, alignItems: 'flex-start' }}>
-      <Avatar sx={{ width: 28, height: 28, bgcolor: 'secondary.main', mt: 0.5 }} aria-hidden="true">
+    <Box sx={{ display: 'flex', gap: 1.5, mb: 3, alignItems: 'flex-start' }}>
+      <Avatar sx={{ width: 28, height: 28, bgcolor: 'primary.main', mt: 0.25 }} aria-hidden="true">
         <GavelIcon sx={{ fontSize: 16 }} />
       </Avatar>
       <Box
         sx={{
-          maxWidth: { xs: 'calc(100% - 36px)', sm: '80%' },
+          flex: 1,
           minWidth: 0,
-          px: 2,
-          py: 1.25,
-          borderRadius: 3,
-          borderTopLeftRadius: 4,
-          bgcolor: 'background.paper',
-          border: 1,
-          borderColor: 'divider',
+          pt: 0.25,
         }}
       >
         {streaming && message.stage && (

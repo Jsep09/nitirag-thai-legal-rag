@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from './App';
 import { saveMessages } from './chat/model';
@@ -103,25 +103,34 @@ describe('multi-turn chat', () => {
     expect(screen.getByText(/บางส่วน/)).toBeInTheDocument();
   });
 
-  it('"แชทใหม่" confirms, clears, and clears storage', async () => {
+  it('"แชทใหม่" starts an empty chat without a dialog and keeps the old one in the sidebar', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => sse(['result', result('คำตอบ')]));
     const user = userEvent.setup();
     render(<App />);
-    await user.click(screen.getByRole('button', { name: 'แชทใหม่' })); // empty: no dialog
+    await user.click(screen.getByRole('button', { name: 'แชทใหม่' })); // empty: nothing happens
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(localStorage.getItem('nitirag.conversations.v1')).toBeNull(); // not persisted before first message
     await user.type(box(), 'q{Enter}');
     await screen.findByText('คำตอบ');
-    expect(sessionStorage.getItem('nitirag.chat.v1')).toContain('คำตอบ');
+    expect(localStorage.getItem('nitirag.conversations.v1')).toContain('คำตอบ');
     await user.click(screen.getByRole('button', { name: 'แชทใหม่' }));
-    const dlg = await screen.findByRole('dialog');
-    await user.click(within(dlg).getByRole('button', { name: 'ยกเลิก' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(screen.getByText('คำตอบ')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'แชทใหม่' }));
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'ล้างและเริ่มใหม่' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByText('คำตอบ')).not.toBeInTheDocument();
     expect(screen.getByLabelText('คำถามแนะนำ')).toBeInTheDocument();
-    expect(sessionStorage.getItem('nitirag.chat.v1')).toBeNull();
+    expect(within(screen.getByRole('list', { name: 'แชทล่าสุด' })).getByRole('button', { name: 'q' })).toBeInTheDocument();
+  });
+
+  it('shows the char counter only above 800 characters', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    fireEvent.change(box(), { target: { value: 'ก'.repeat(800) } });
+    expect(screen.queryByText('800/1000')).not.toBeInTheDocument();
+    fireEvent.change(box(), { target: { value: 'ก'.repeat(801) } });
+    expect(screen.getByText('801/1000')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'ส่ง' })).toBeEnabled();
+    fireEvent.change(box(), { target: { value: 'ก'.repeat(1001) } });
+    expect(screen.getByRole('button', { name: 'ส่ง' })).toBeDisabled();
+    void user;
   });
 
   it('welcome card explains the bot and a suggestion sends immediately', async () => {
@@ -137,13 +146,14 @@ describe('multi-turn chat', () => {
     expect(screen.queryByLabelText('คำถามแนะนำ')).not.toBeInTheDocument();
   });
 
-  it('restores the conversation from sessionStorage', () => {
+  it('restores the conversation from the old sessionStorage chat', () => {
     saveMessages([
       { id: 1, role: 'user', text: 'คำถามเก่า' },
       { id: 2, role: 'assistant', text: '', status: 'done', data: result('คำตอบเก่า') },
     ]);
     render(<App />);
-    expect(screen.getByText('คำถามเก่า')).toBeInTheDocument();
-    expect(screen.getByText('คำตอบเก่า')).toBeInTheDocument();
+    const log = within(screen.getByRole('log'));
+    expect(log.getByText('คำถามเก่า')).toBeInTheDocument();
+    expect(log.getByText('คำตอบเก่า')).toBeInTheDocument();
   });
 });

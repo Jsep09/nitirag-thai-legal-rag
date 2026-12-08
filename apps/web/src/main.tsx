@@ -8,7 +8,10 @@ function Root() {
   const theme = useMemo(
     () =>
       createTheme({
-        palette: { mode: dark ? 'dark' : 'light' },
+        palette: dark
+          ? { mode: 'dark', primary: { main: '#d97757' }, background: { default: '#262624', paper: '#30302e' } }
+          : { mode: 'light', primary: { main: '#c15f3c' }, background: { default: '#faf9f5', paper: '#ffffff' } },
+        shape: { borderRadius: 12 },
         typography: {
           fontFamily: "'IBM Plex Sans Thai', 'Noto Sans Thai', system-ui, -apple-system, 'Segoe UI', sans-serif",
         },

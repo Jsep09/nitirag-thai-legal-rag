@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
 import AccuracyPage from './AccuracyPage';
@@ -38,16 +38,25 @@ describe('AccuracyPage', () => {
     expect(await screen.findByText('ยังไม่มีผลการประเมิน')).toBeInTheDocument();
   });
 
-  it('switches tabs with the URL hash', async () => {
+  it('navigates to the accuracy page via the sidebar and the URL hash', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('nf', { status: 404 }));
     const user = userEvent.setup();
     render(<App />);
-    expect(screen.getByRole('tab', { name: 'แชท' })).toHaveAttribute('aria-selected', 'true');
-    await user.click(screen.getByRole('tab', { name: 'ความแม่นยำ' }));
+    expect(screen.getByLabelText('คำถามของคุณ')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'ความแม่นยำของระบบ' }));
     expect(window.location.hash).toBe('#/accuracy');
     expect(await screen.findByText('ยังไม่มีผลการประเมิน')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'ความแม่นยำของระบบ' })).toHaveAttribute('aria-current', 'page');
     window.location.hash = '#/';
     window.dispatchEvent(new HashChangeEvent('hashchange'));
-    expect(await screen.findByRole('tab', { name: 'แชท', selected: true })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('คำถามของคุณ')).toBeVisible());
+    expect(screen.queryByText('ยังไม่มีผลการประเมิน')).not.toBeInTheDocument();
+  });
+
+  it('opens the accuracy page directly from #/accuracy', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('nf', { status: 404 }));
+    window.location.hash = '#/accuracy';
+    render(<App />);
+    expect(await screen.findByText('ยังไม่มีผลการประเมิน')).toBeInTheDocument();
   });
 });
