@@ -16,7 +16,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.runnables import Runnable
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
@@ -25,9 +25,17 @@ from rag_core.config import Settings, get_settings
 from rag_core.generation.chain import (
     GuardedAnswer,
     build_chain,
+    build_condense_llm,
     build_llm,
     generate,
     stream_generate,
+)
+from rag_core.generation.condense import build_condense_chain, condense_question
+from rag_core.generation.history import (
+    MAX_HISTORY_ITEMS,
+    MAX_HISTORY_TOTAL_CHARS,
+    Turn,
+    recent_turns,
 )
 from rag_core.ingest.chunking import load_corpus
 from rag_core.retrieval import Hit, Mode, Retriever, build_retriever
@@ -72,6 +80,14 @@ class RetrieveRequest(BaseModel):
 class AnswerRequest(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
     mode: Mode = "hybrid_rerank"
+    history: list[Turn] = Field(default_factory=list, max_length=MAX_HISTORY_ITEMS)
+
+    @field_validator("history")
+    @classmethod
+    def _history_total(cls, v: list[Turn]) -> list[Turn]:
+        if sum(len(t.content) for t in v) > MAX_HISTORY_TOTAL_CHARS:
+            raise ValueError(f"history total content exceeds {MAX_HISTORY_TOTAL_CHARS} chars")
+        return v
 
 
 class RetrievedItem(BaseModel):
@@ -100,6 +116,7 @@ class AnswerResponse(BaseModel):
     dropped_citations: list[str]
     latency_ms: int
     model: str
+    standalone_question: str
 
 
 class HealthResponse(BaseModel):
@@ -115,12 +132,19 @@ class Runtime:
     """Everything that needs DB/keys. Retrievers are built lazily per mode."""
 
     def __init__(
-        self, settings: Settings, *, corpus: list[Any], vectorstore: Any, chain: Runnable[Any, Any]
+        self,
+        settings: Settings,
+        *,
+        corpus: list[Any],
+        vectorstore: Any,
+        chain: Runnable[Any, Any],
+        condense_chain: Runnable[Any, Any] | None = None,
     ):
         self.settings = settings
         self._corpus = corpus
         self._store = vectorstore
         self.chain = chain
+        self.condense_chain = condense_chain
         self._retrievers: dict[str, Retriever] = {}
         self._reranker: Any = None
         self.callbacks: list[Any] = _langfuse_callbacks(settings)
@@ -198,6 +222,7 @@ def build_runtime(settings: Settings) -> Runtime:
         corpus=_load_or_ingest_corpus(settings),
         vectorstore=get_vectorstore(settings),
         chain=build_chain(build_llm(settings)),
+        condense_chain=build_condense_chain(build_condense_llm(settings)),
     )
 
 
@@ -271,7 +296,9 @@ def _items(hits: list[Hit]) -> list[RetrievedItem]:
     return [RetrievedItem(**asdict(h), rank=i) for i, h in enumerate(hits, start=1)]
 
 
-def _answer_response(rt: Runtime, res: GuardedAnswer, start: float) -> AnswerResponse:
+def _answer_response(
+    rt: Runtime, res: GuardedAnswer, start: float, standalone_question: str
+) -> AnswerResponse:
     return AnswerResponse(
         answer=res.answer,
         is_answerable=res.is_answerable,
@@ -279,7 +306,17 @@ def _answer_response(rt: Runtime, res: GuardedAnswer, start: float) -> AnswerRes
         dropped_citations=res.dropped_citations,
         latency_ms=_ms(start),
         model=rt.settings.openai_chat_model,
+        standalone_question=standalone_question,
     )
+
+
+async def _condense(rt: Runtime, req: AnswerRequest) -> str:
+    """Standalone question (no LLM call when history is empty or no condenser is configured)."""
+    history = recent_turns(req.history)
+    chain = getattr(rt, "condense_chain", None)
+    if not history or chain is None:
+        return req.question
+    return await run_in_threadpool(condense_question, chain, req.question, history, rt.config)
 
 
 async def _acquire_llm_slot() -> Callable[[], None]:
@@ -327,8 +364,9 @@ async def answer(req: AnswerRequest) -> AnswerResponse:
     release = await _acquire_llm_slot()
     try:
         start = time.perf_counter()
+        standalone = await _condense(rt, req)
         hits = await run_in_threadpool(
-            rt.retriever(req.mode).retrieve, req.question, rt.settings.top_k, rt.config
+            rt.retriever(req.mode).retrieve, standalone, rt.settings.top_k, rt.config
         )
         res = await run_in_threadpool(
             generate,
@@ -337,9 +375,19 @@ async def answer(req: AnswerRequest) -> AnswerResponse:
             hits,
             rt.config,
             rt.settings.max_context_chars,
+            recent_turns(req.history),
         )
-        log.info("answer", extra={"extra_fields": {"mode": req.mode, "ms": _ms(start)}})
-        return _answer_response(rt, res, start)
+        log.info(
+            "answer",
+            extra={
+                "extra_fields": {
+                    "mode": req.mode,
+                    "history": len(req.history),
+                    "ms": _ms(start),
+                }
+            },
+        )
+        return _answer_response(rt, res, start, standalone)
     finally:
         release()
 
@@ -356,19 +404,27 @@ async def answer_stream(req: AnswerRequest) -> StreamingResponse:
     async def events() -> AsyncIterator[str]:
         start = time.perf_counter()
         try:
-            yield _sse("status", {"stage": "retrieving"})
+            if req.history:
+                yield _sse("status", {"stage": "condensing"})
+            standalone = await _condense(rt, req)
+            yield _sse("status", {"stage": "retrieving", "standalone_question": standalone})
             hits = await run_in_threadpool(
-                rt.retriever(req.mode).retrieve, req.question, rt.settings.top_k, rt.config
+                rt.retriever(req.mode).retrieve, standalone, rt.settings.top_k, rt.config
             )
             yield _sse("citations_candidates", {"results": [r.model_dump() for r in _items(hits)]})
             yield _sse("status", {"stage": "generating"})
             async for item in stream_generate(
-                rt.chain, req.question, hits, rt.config, rt.settings.max_context_chars
+                rt.chain,
+                req.question,
+                hits,
+                rt.config,
+                rt.settings.max_context_chars,
+                recent_turns(req.history),
             ):
                 if isinstance(item, str):
                     yield _sse("token", {"delta": item})
                 else:
-                    yield _sse("result", _answer_response(rt, item, start).model_dump())
+                    yield _sse("result", _answer_response(rt, item, start, standalone).model_dump())
         except Exception:
             log.exception("answer stream failed")
             # Generic on purpose: SDK exception text could echo request details.

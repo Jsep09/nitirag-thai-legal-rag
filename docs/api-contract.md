@@ -23,8 +23,22 @@ Response:
 }
 ```
 
+### Conversation history (multi-turn chat)
+
+The service is **stateless**: the client keeps the conversation and sends the recent turns with every question. Nothing is stored server-side.
+
+`history` = optional list of prior turns, oldest first:
+`[{"role": "user" | "assistant", "content": str (1..2000)}]`, at most **10** items (5 exchanges), total content at most **8,000** chars. The gateway rejects anything larger with 400; rag-core enforces the same limits (422) and additionally keeps only the last 6 items it actually uses.
+
+How rag-core uses it:
+1. **Query condensation:** if history is non-empty, an LLM call rewrites the follow-up into a standalone Thai question (e.g. "แล้วถ้าเป็นห้างหุ้นส่วนจำกัดล่ะ" → "ห้างหุ้นส่วนจำกัดต้องมีผู้เป็นหุ้นส่วนอย่างน้อยกี่คน"). Retrieval runs on the condensed question. Empty history → no extra call.
+2. **Generation:** the answer prompt receives the retrieved sections, the recent history, and the user's latest message. Grounding rules are unchanged: every claim must cite a retrieved section; history is context, never a source of legal facts.
+3. Responses include `"standalone_question": str` (equal to `question` when history is empty) so the UI and evals can show what was actually searched.
+
+History content is untrusted user/model text: it is placed in the prompt as conversation turns, never as system instructions.
+
 ### `POST /answer`
-Request: `{"question": str (1..1000), "mode": same as above}`
+Request: `{"question": str (1..1000), "mode": same as above, "history": [...] = []}`
 Response:
 ```json
 {
@@ -35,14 +49,16 @@ Response:
   ],
   "dropped_citations": ["..."],
   "latency_ms": 1234,
-  "model": "gpt-4o-mini"
+  "model": "gpt-4o-mini",
+  "standalone_question": "..."
 }
 ```
 `dropped_citations` = sections the LLM cited that were not in the retrieved set (removed by the citation guard).
 
 ### `POST /answer/stream` (token streaming — primary path for the chat UI)
 Request: same as `/answer`. Response: `text/event-stream`, events in order:
-- `event: status` `data: {"stage":"retrieving"}`
+- `event: status` `data: {"stage":"condensing"}` (only when history is non-empty)
+- `event: status` `data: {"stage":"retrieving", "standalone_question": "..."}`
 - `event: citations_candidates` `data: {"results": [<same items as /retrieve>]}` (optional, sent after retrieval)
 - `event: status` `data: {"stage":"generating"}`
 - `event: token` `data: {"delta": "<next piece of the answer text>"}` (many)
@@ -58,6 +74,7 @@ Errors: `{"detail": str}` with 4xx/5xx. 503 when retriever is not ready (DB/keys
 Base URL for web: `VITE_API_BASE_URL`
 
 - `GET /health` → `{"status":"ok","ragCore":"ok"|"down"}`
-- `POST /api/chat` body `{"question": string}` → proxies to rag-core `/answer`, returns the same JSON as `/answer` (camelCase NOT applied; keep snake_case keys as-is).
+- Both chat endpoints accept `{"question": string, "history"?: [{"role":"user"|"assistant","content":string}]}` with the limits above (zod-validated; 400 on violation) and forward `history` unchanged.
+- `POST /api/chat` body `{"question": string, "history"?: [...]}` → proxies to rag-core `/answer`, returns the same JSON as `/answer` (camelCase NOT applied; keep snake_case keys as-is).
 - `POST /api/chat/stream` body `{"question": string}` → `text/event-stream`. Proxies rag-core `/answer/stream` and forwards its events unchanged (status, citations_candidates, token, result, error), flushing each event immediately (no buffering; set `X-Accel-Buffering: no`, `Cache-Control: no-cache`). Abort upstream when the client disconnects. If rag-core fails before streaming starts, emit a single `error` event. Then the stream closes.
 - Errors: `{"error": string, "requestId": string}`; 400 on validation, 429 on rate limit, 502 when rag-core fails.

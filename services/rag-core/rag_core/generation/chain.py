@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from rag_core.config import Settings
 from rag_core.generation.citations import guard_citations
+from rag_core.generation.history import Turn, to_messages
 from rag_core.generation.prompts import PROMPT
 from rag_core.retrieval.factory import Hit
 
@@ -47,7 +48,22 @@ def build_llm(settings: Settings) -> BaseChatModel:
     )
 
 
-def build_chain(llm: BaseChatModel) -> Runnable[dict[str, str], Any]:
+def build_condense_llm(settings: Settings) -> BaseChatModel:
+    from langchain_openai import ChatOpenAI
+
+    if settings.openai_api_key is None:
+        raise RuntimeError("OPENAI_API_KEY is not set")
+    return ChatOpenAI(
+        model=settings.openai_chat_model,
+        temperature=0,
+        api_key=settings.openai_api_key.get_secret_value(),
+        max_tokens=settings.condense_max_tokens,
+        timeout=settings.openai_timeout_s,
+        max_retries=2,
+    )
+
+
+def build_chain(llm: BaseChatModel) -> Runnable[dict[str, Any], Any]:
     """prompt | llm(json_object) | JsonOutputParser. astream() yields growing partial dicts."""
     return PROMPT | llm.bind(response_format={"type": "json_object"}) | JsonOutputParser()
 
@@ -80,29 +96,38 @@ def finalize(raw: dict[str, Any], hits: list[Hit]) -> GuardedAnswer:
 
 
 def generate(
-    chain: Runnable[dict[str, str], Any],
+    chain: Runnable[dict[str, Any], Any],
     question: str,
     hits: list[Hit],
     config: Any = None,
     max_context_chars: int = 12000,
+    history: list[Turn] | None = None,
 ) -> GuardedAnswer:
     hits = cap_hits(hits, max_context_chars)
-    raw = chain.invoke({"question": question, "context": format_context(hits)}, config=config)
+    raw = chain.invoke(
+        {"question": question, "context": format_context(hits), "history": to_messages(history)},
+        config=config,
+    )
     return finalize(raw, hits)
 
 
 async def stream_generate(
-    chain: Runnable[dict[str, str], Any],
+    chain: Runnable[dict[str, Any], Any],
     question: str,
     hits: list[Hit],
     config: Any = None,
     max_context_chars: int = 12000,
+    history: list[Turn] | None = None,
 ) -> AsyncIterator[str | GuardedAnswer]:
     """Yield answer-text deltas (str), then a final GuardedAnswer."""
     hits = cap_hits(hits, max_context_chars)
     sent = ""
     last: dict[str, Any] = {}
-    inputs = {"question": question, "context": format_context(hits)}
+    inputs = {
+        "question": question,
+        "context": format_context(hits),
+        "history": to_messages(history),
+    }
     async for partial in chain.astream(inputs, config=config):
         if not isinstance(partial, dict):
             continue

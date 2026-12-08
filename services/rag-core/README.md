@@ -12,6 +12,14 @@ API shapes: `docs/api-contract.md` (`/health`, `/retrieve`, `/answer`, `/answer/
 - Generation: JSON-mode chat model, streamed via `astream()`; citation guard drops sections not in the retrieved set.
 - Without DB/keys the service starts; `/health` reports `retriever_ready: false` and other endpoints return 503.
 
+## Multi-turn chat
+Stateless: clients send `history` (<=10 turns, <=2000 chars each, <=8000 total; else 422); only the last 6 are used.
+With history, `generation/condense.py` rewrites the follow-up into a standalone Thai question (temperature 0,
+`CONDENSE_MAX_TOKENS`=200; history goes in as Human/AI messages, falls back to the original question on error),
+retrieval runs on it, and generation sees the history as messages. Empty history: no extra LLM call. `/answer` returns
+`standalone_question`; `/answer/stream` emits `status {"stage":"condensing"}` (history only), then
+`status {"stage":"retrieving","standalone_question":...}`. The condense call shares the request's single LLM slot.
+
 ## Run
 ```bash
 uv sync                       # add --extra rerank / --group observability / --group eval as needed

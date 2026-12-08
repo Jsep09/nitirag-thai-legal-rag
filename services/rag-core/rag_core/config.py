@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     openai_embed_model: str = "text-embedding-3-large"
     embed_dim: int = 3072
     openai_max_tokens: int = Field(default=800, ge=1, le=4096)
+    condense_max_tokens: int = Field(default=200, ge=1, le=1000)
     openai_timeout_s: float = Field(default=30, gt=0, le=300)
     max_question_chars: int = Field(default=1000, ge=1, le=10000)
     max_context_chars: int = Field(default=12000, ge=500, le=100000)
