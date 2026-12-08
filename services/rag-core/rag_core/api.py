@@ -216,7 +216,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Runs in the background so /health answers immediately, even while a
         # first-boot ingest (download + embed) is in progress.
         try:
-            app.state.runtime = await run_in_threadpool(build_runtime, settings)
+            rt = await run_in_threadpool(build_runtime, settings)
+            # Build the default retriever now (BM25 tokenises the whole corpus with
+            # PyThaiNLP) so the first user request doesn't pay for it.
+            await run_in_threadpool(rt.retriever, "hybrid_rerank")
+            app.state.runtime = rt
             log.info("retriever runtime ready")
         except Exception as e:
             log.warning("retriever runtime not ready: %s", type(e).__name__)

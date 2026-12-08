@@ -9,7 +9,8 @@ from typing import Any
 from rag_core.ingest.chunking import SchemaError, normalize_section, section_key
 
 DATASET = "VISAI-AI/nitibench"
-CONFIG = "ccl"
+# One "default" config with splits "ccl" (3.7k corporate & commercial law questions) and "tax".
+DEFAULT_SPLIT = "ccl"
 QUESTION_FIELDS = ("question", "query", "input")
 GOLD_FIELDS = ("relevant_laws", "relevant_sections", "gold_sections", "sections", "laws")
 LAW_KEYS = ("law_name", "law", "title", "statute")
@@ -69,8 +70,5 @@ def rows_to_examples(
 def load_examples(split: str | None = None, *, ignore_law: bool = False) -> list[EvalExample]:
     from datasets import load_dataset
 
-    ds = load_dataset(DATASET, CONFIG, **({"split": split} if split else {}))
-    if hasattr(ds, "keys"):  # DatasetDict: prefer test
-        name = "test" if "test" in ds else next(iter(ds.keys()))
-        ds = ds[name]
+    ds = load_dataset(DATASET, split=split or DEFAULT_SPLIT)
     return rows_to_examples(ds, ignore_law=ignore_law)
