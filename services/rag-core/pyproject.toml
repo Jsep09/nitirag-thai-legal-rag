@@ -5,17 +5,17 @@ description = "Thai legal RAG core service (retrieval, generation, evaluation on
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi==0.165.2",
+    "fastapi==0.167.0",
     "uvicorn==0.56.0",
     "pydantic-settings==2.16.4",
-    "langchain-core==1.9.2",
-    "langchain-openai==1.8.7",
+    "langchain-core==1.9.4",
+    "langchain-openai==1.8.8",
     "langchain-postgres==0.0.19",
     "langchain-community==0.4.2",
     "langchain-classic==1.1.0",
     "rank-bm25==0.2.2",
     "pythainlp==5.4.1",
-    "psycopg[binary]==3.3.9",
+    "psycopg[binary]==3.3.10",
     "datasets==5.2.0",
 ]
 
@@ -28,7 +28,7 @@ eval = ["ragas==0.4.4"]
 dev = [
     "pytest==9.2.0",
     "httpx==0.29.0",
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "matplotlib>=3.11.2",
 ]
 
